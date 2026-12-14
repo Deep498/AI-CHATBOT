@@ -1,0 +1,46 @@
+{% extends 'admin_base.html' %}
+
+{% block title %}My Profile | Admin Panel{% endblock %}
+
+{% block admin_content %}
+
+<div class="profile-page profile-admin-page">
+    <div class="profile-shell">
+        <header class="profile-page-heading">
+            <div>
+                <span class="profile-eyebrow">ADMIN ACCOUNT</span>
+                <h1>Administrator profile</h1>
+                <p>Manage your administrator details and account.</p>
+            </div>
+            <a href="{% url 'admin_dashboard' %}" class="profile-back-link">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m15 18-6-6 6-6"></path>
+                </svg>
+                Back to dashboard
+            </a>
+        </header>
+
+        <section class="profile-overview-card profile-overview-admin">
+            <div class="profile-overview-avatar" aria-hidden="true">
+                <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 3 4 7v5c0 5 3.4 8.5 8 10 4.6-1.5 8-5 8-10V7l-8-4z"></path>
+                    <path d="m9 12 2 2 4-4"></path>
+                </svg>
+            </div>
+            <div class="profile-overview-copy">
+                <span class="profile-eyebrow">ADMINISTRATOR ACCOUNT</span>
+                <h2>{{ request.user.get_full_name|default:request.user.username }}</h2>
+                <p>{{ request.user.email|default:"Add an email address to your profile" }}</p>
+            </div>
+            <span class="profile-status profile-status-admin">
+                <span></span>
+                Admin access
+            </span>
+        </section>
+
+        {% url 'admin_dashboard' as admin_dash_url %}
+        {% include '_profile_form.html' with back_url=admin_dash_url %}
+    </div>
+</div>
+
+{% endblock %}

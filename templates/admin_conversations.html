@@ -1,0 +1,100 @@
+{% extends 'admin_base.html' %}
+
+{% block title %}Conversations | Admin Panel{% endblock %}
+
+{% block admin_content %}
+
+<div class="admin-header-row">
+    <div>
+        <h1>{% if selected_user %}Conversations: {{ selected_user.username }}{% else %}All Conversations{% endif %}</h1>
+        <p>Browse and inspect complete user conversation histories.</p>
+    </div>
+
+    <form method="GET" action="{% url 'admin_conversations' %}" class="admin-search-form">
+        <input type="text"
+               name="q"
+               value="{{ query }}"
+               placeholder="Search title, username, or email..."
+               class="admin-search-input">
+        <button type="submit" class="admin-btn admin-btn-primary">
+            Search
+        </button>
+        {% if query %}
+            <a href="{% url 'admin_conversations' %}" class="admin-btn admin-btn-secondary">
+                Clear
+            </a>
+        {% endif %}
+    </form>
+</div>
+
+{% if selected_user %}
+<p class="admin-filter-summary">
+    Showing conversations for {{ selected_user.username }}.
+    <a href="{% url 'admin_conversations' %}">Show all conversations</a>
+</p>
+{% endif %}
+
+<section class="admin-table-container">
+
+    <table class="admin-table">
+
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Title</th>
+                <th>User</th>
+                <th>Messages</th>
+                <th>Created</th>
+                <th>Last Updated</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+
+        <tbody>
+
+            {% for conversation in conversations %}
+
+            <tr>
+                <td>{{ conversation.id }}</td>
+                <td class="admin-text-wrap">{{ conversation.title }}</td>
+                <td><a class="admin-link" href="{% url 'admin_conversations' %}?user_id={{ conversation.user_id }}">{{ conversation.user.username }}</a></td>
+                <td>{{ conversation.message_count }}</td>
+                <td>{{ conversation.created_at|date:"d M Y H:i" }}</td>
+                <td>{{ conversation.updated_at|date:"d M Y H:i" }}</td>
+                <td>
+                    <a href="{% url 'admin_conversation_detail' conversation.id %}"
+                       class="admin-btn admin-btn-sm admin-btn-primary">
+                        View Chat History
+                    </a>
+                </td>
+            </tr>
+
+            {% empty %}
+
+            <tr>
+                <td colspan="7">
+                    {% if query %}
+                        No conversations found matching "{{ query }}".
+                    {% else %}
+                        No conversations recorded yet.
+                    {% endif %}
+                </td>
+            </tr>
+
+            {% endfor %}
+
+        </tbody>
+
+    </table>
+
+</section>
+
+{% if conversations.has_other_pages %}
+<nav class="admin-pagination" aria-label="Conversation pages">
+    {% if conversations.has_previous %}<a class="admin-btn admin-btn-secondary" href="?q={{ query|urlencode }}{% if selected_user %}&user_id={{ selected_user.id }}{% endif %}&page={{ conversations.previous_page_number }}">Previous</a>{% endif %}
+    <span>Page {{ conversations.number }} of {{ conversations.paginator.num_pages }}</span>
+    {% if conversations.has_next %}<a class="admin-btn admin-btn-secondary" href="?q={{ query|urlencode }}{% if selected_user %}&user_id={{ selected_user.id }}{% endif %}&page={{ conversations.next_page_number }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+
+{% endblock %}

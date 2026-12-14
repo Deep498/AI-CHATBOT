@@ -1,0 +1,132 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block extra_css %}
+    <link rel="stylesheet" href="{% static 'css/admin.css' %}">
+{% endblock %}
+
+{% block content %}
+
+<div class="admin-layout">
+
+    <aside class="admin-sidebar" id="admin-sidebar">
+
+        <h2>
+            <a href="{% url 'admin_dashboard' %}" class="admin-brand-link">
+                Admin Panel
+            </a>
+        </h2>
+
+        <nav class="admin-nav-scroll" aria-label="Admin navigation">
+        <a href="{% url 'admin_dashboard' %}"
+           class="{% if request.resolver_match.url_name == 'admin_dashboard' %}active{% endif %}">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+                <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+            </svg>
+            Dashboard
+        </a>
+
+        <a href="{% url 'admin_users' %}"
+           class="{% if request.resolver_match.url_name == 'admin_users' and role == 'all' %}active{% endif %}">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                <circle cx="10" cy="7" r="4"></circle>
+                <path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"></path>
+            </svg>
+            All Accounts
+        </a>
+
+        <a href="{% url 'admin_users' %}?role=users"
+           class="{% if request.resolver_match.url_name == 'admin_users' and role == 'users' %}active{% endif %}">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="8" r="4"></circle>
+                <path d="M5 21a7 7 0 0 1 14 0"></path>
+            </svg>
+            Users
+        </a>
+
+        <a href="{% url 'admin_users' %}?role=admins"
+           class="{% if request.resolver_match.url_name == 'admin_users' and role == 'admins' %}active{% endif %}">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3 4 7v5c0 5 3.4 8.5 8 10 4.6-1.5 8-5 8-10V7l-8-4z"></path>
+                <path d="m9 12 2 2 4-4"></path>
+            </svg>
+            Admins
+        </a>
+
+        <a href="{% url 'admin_messages' %}"
+           class="{% if request.resolver_match.url_name in 'admin_messages admin_conversation_detail' %}active{% endif %}">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"></path>
+            </svg>
+            Conversations
+        </a>
+
+        {% if selected_user %}
+            <div class="admin-sidebar-history">
+                <h4>{{ selected_user.username }}'s Chats</h4>
+
+                {% for conv in selected_user_conversations %}
+                    <a href="{% url 'admin_conversation_detail' conv.id %}"
+                       class="{% if conversation and conversation.id == conv.id %}active{% endif %}"
+                       title="{{ conv.title }}">
+                        {{ conv.title }}
+                    </a>
+                {% empty %}
+                    <p class="admin-sidebar-empty">No conversations yet.</p>
+                {% endfor %}
+            </div>
+        {% endif %}
+        </nav>
+
+        <div class="admin-account">
+            <a href="{% url 'profile' %}" class="admin-account-action">
+                <span>Profile ({{ request.user.username }})</span>
+                <svg class="admin-account-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6"></path>
+                </svg>
+            </a>
+            <form method="POST" action="{% url 'logout' %}" class="admin-account-logout">
+                {% csrf_token %}
+                <button type="submit" class="admin-account-action admin-logout-action">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M10 17l5-5-5-5"></path>
+                        <path d="M15 12H3"></path>
+                        <path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"></path>
+                    </svg>
+                    <span>Log out</span>
+                </button>
+            </form>
+        </div>
+
+    </aside>
+
+    <main class="admin-main">
+        <header class="admin-topbar">
+            <button type="button"
+                    class="sidebar-toggle"
+                    id="admin-sidebar-toggle"
+                    aria-label="Open admin navigation"
+                    aria-controls="admin-sidebar"
+                    aria-expanded="false">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <path d="M4 6h16M4 12h16M4 18h16"></path>
+                </svg>
+            </button>
+            <div class="admin-topbar-user">
+                <span class="admin-user-badge">Admin: {{ request.user.username }}</span>
+            </div>
+            <div class="admin-topbar-actions">
+                {% include '_theme_toggle.html' with compact=True %}
+            </div>
+        </header>
+
+        {% block admin_content %}{% endblock %}
+    </main>
+
+</div>
+
+{% endblock %}

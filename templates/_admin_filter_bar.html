@@ -1,0 +1,65 @@
+<form method="GET" action="{{ form_action }}" class="admin-filter-bar">
+    {% if role_hidden %}
+        <input type="hidden" name="role" value="{{ role_hidden }}">
+    {% endif %}
+    {% if selected_user %}
+        <input type="hidden" name="user_id" value="{{ selected_user.id }}">
+    {% endif %}
+
+    <input type="text"
+           name="q"
+           value="{{ query }}"
+           placeholder="Search username or email..."
+           class="admin-search-input">
+
+    <select name="status" class="admin-select" aria-label="Filter by status">
+        <option value="all" {% if status == 'all' %}selected{% endif %}>All Statuses</option>
+        <option value="active" {% if status == 'active' %}selected{% endif %}>Active Users</option>
+        <option value="blocked" {% if status == 'blocked' %}selected{% endif %}>Blocked Users</option>
+        <option value="staff" {% if status == 'staff' %}selected{% endif %}>Staff Accounts</option>
+        <option value="never_logged_in" {% if status == 'never_logged_in' %}selected{% endif %}>Never Logged In</option>
+    </select>
+
+    <select name="joined" class="admin-select" aria-label="Filter by registration date">
+        <option value="all" {% if joined == 'all' %}selected{% endif %}>Any Registration Date</option>
+        <option value="today" {% if joined == 'today' %}selected{% endif %}>Registered Today</option>
+        <option value="7d" {% if joined == '7d' %}selected{% endif %}>Last 7 Days</option>
+        <option value="30d" {% if joined == '30d' %}selected{% endif %}>Last 30 Days</option>
+    </select>
+
+    <input type="date"
+           name="joined_from"
+           value="{{ joined_from }}"
+           class="admin-date-input"
+           title="Registered from date"
+           aria-label="Registered from date">
+
+    <input type="date"
+           name="joined_to"
+           value="{{ joined_to }}"
+           class="admin-date-input"
+           title="Registered to date"
+           aria-label="Registered to date">
+
+    <select name="sort" class="admin-select" aria-label="Sort users">
+        <option value="-date_joined" {% if sort == '-date_joined' %}selected{% endif %}>Newest Registered</option>
+        <option value="date_joined" {% if sort == 'date_joined' %}selected{% endif %}>Oldest Registered</option>
+        <option value="username" {% if sort == 'username' %}selected{% endif %}>Username (A-Z)</option>
+        <option value="-username" {% if sort == '-username' %}selected{% endif %}>Username (Z-A)</option>
+        <option value="-last_login" {% if sort == '-last_login' %}selected{% endif %}>Last Login (Recent)</option>
+        <option value="last_login" {% if sort == 'last_login' %}selected{% endif %}>Last Login (Oldest)</option>
+        <option value="-is_active" {% if sort == '-is_active' %}selected{% endif %}>Active First</option>
+        <option value="is_active" {% if sort == 'is_active' %}selected{% endif %}>Blocked First</option>
+        <option value="-conversation_count" {% if sort == '-conversation_count' %}selected{% endif %}>Most Conversations</option>
+    </select>
+
+    <button type="submit" class="admin-btn admin-btn-primary">
+        Apply
+    </button>
+
+    {% if query or status != 'all' or joined != 'all' or joined_from or joined_to or sort != '-date_joined' %}
+        <a href="{{ reset_url }}" class="admin-btn admin-btn-secondary">
+            Reset
+        </a>
+    {% endif %}
+</form>

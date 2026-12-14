@@ -1,0 +1,69 @@
+{% extends 'admin_base.html' %}
+
+{% block title %}Edit User | Admin Panel{% endblock %}
+
+{% block admin_content %}
+
+<div class="admin-header-row">
+    <div>
+        <h1>Edit User: {{ target_user.username }}</h1>
+        <p>Update user profile details and account status.</p>
+    </div>
+
+    <a href="{% url 'admin_users' %}" class="admin-btn admin-btn-secondary">
+        Back to Users
+    </a>
+</div>
+
+<div class="admin-card">
+
+    <form method="POST" class="admin-form">
+        {% csrf_token %}
+
+        {% if form.non_field_errors %}
+            <div class="errorlist">{{ form.non_field_errors }}</div>
+        {% endif %}
+
+        <div class="admin-form-group">
+            <label for="{{ form.username.id_for_label }}">Username</label>
+            {{ form.username }}
+            {{ form.username.errors }}
+        </div>
+
+        <div class="admin-form-group">
+            <label for="{{ form.first_name.id_for_label }}">First Name</label>
+            {{ form.first_name }}
+            {{ form.first_name.errors }}
+        </div>
+
+        <div class="admin-form-group">
+            <label for="{{ form.last_name.id_for_label }}">Last Name</label>
+            {{ form.last_name }}
+            {{ form.last_name.errors }}
+        </div>
+
+        <div class="admin-form-group">
+            <label for="{{ form.email.id_for_label }}">Email</label>
+            {{ form.email }}
+            {{ form.email.errors }}
+        </div>
+
+        <div class="admin-checkbox-row">
+            {{ form.is_active }}
+            <label for="{{ form.is_active.id_for_label }}">Active Account (uncheck to block user)</label>
+            {{ form.is_active.errors }}
+        </div>
+
+        <div class="admin-form-actions">
+            <button type="submit" class="admin-btn admin-btn-primary">
+                Save Changes
+            </button>
+            <a href="{% url 'admin_users' %}" class="admin-btn admin-btn-secondary">
+                Cancel
+            </a>
+        </div>
+    </form>
+
+</div>
+
+{% endblock %}

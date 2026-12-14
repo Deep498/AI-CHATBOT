@@ -1,0 +1,49 @@
+
+{% load static %}
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>{% block title %}AI Chatbot{% endblock %}</title>
+
+    <script src="{% static 'js/theme.js' %}"></script>
+    <script src="{% static 'js/csrf.js' %}" defer></script>
+    <script src="{% static 'js/attachment-preview.js' %}" defer></script>
+    <script src="{% static 'js/sidebar.js' %}" defer></script>
+    <link rel="stylesheet"
+          href="{% static 'css/style.css' %}">
+    {% block extra_css %}{% endblock %}
+</head>
+
+<body>
+
+    {% if messages %}
+        <div class="messages">
+            {% for message in messages %}
+                <div class="message {{ message.tags }}">
+                    {{ message }}
+                </div>
+            {% endfor %}
+        </div>
+    {% endif %}
+
+    {% block content %}
+    {% endblock %}
+
+    <dialog id="attachment-preview-dialog" class="attachment-preview-dialog" aria-label="Attachment preview">
+        <div class="attachment-preview-dialog-header">
+            <h2 class="attachment-preview-title">Attachment preview</h2>
+            <button type="button" data-close-attachment-preview aria-label="Close preview">Close</button>
+        </div>
+        <img class="attachment-preview-image" alt="" hidden>
+        <pre class="attachment-preview-text" hidden></pre>
+        <iframe class="attachment-preview-pdf" title="PDF preview" hidden></iframe>
+    </dialog>
+
+</body>
+</html>

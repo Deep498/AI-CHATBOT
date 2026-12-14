@@ -1,0 +1,89 @@
+{% extends 'admin_base.html' %}
+
+{% block title %}{{ conversation.title }} | Admin Panel{% endblock %}
+
+{% block admin_content %}
+
+<div class="admin-header-row">
+    <div>
+        <h1>{{ conversation.title }}</h1>
+        <p>Conversation #{{ conversation.id }} details and message history.</p>
+    </div>
+
+    <a href="{% url 'admin_conversations' %}" class="admin-btn admin-btn-secondary">
+        Back to Conversations
+    </a>
+</div>
+
+<div class="admin-meta-bar">
+    <div><strong>User:</strong> {{ conversation.user.username }} ({{ conversation.user.email|default:"No email" }})</div>
+    <div><strong>Created:</strong> {{ conversation.created_at|date:"d M Y H:i" }}</div>
+    <div><strong>Updated:</strong> {{ conversation.updated_at|date:"d M Y H:i" }}</div>
+    <div><strong>Messages:</strong> {{ chat_messages|length }}</div>
+</div>
+
+<div class="admin-message-list">
+
+    {% for message in chat_messages %}
+
+    <div class="admin-message-card">
+        <div class="admin-message-card-header">
+            <span class="role-badge {% if message.role == 'user' %}role-user{% else %}role-assistant{% endif %}">
+                {{ message.get_role_display }}
+            </span>
+            <span>{{ message.created_at|date:"d M Y H:i:s" }}</span>
+        </div>
+        <div class="admin-message-body">{{ message.display_content }}</div>
+        {% if message.attachment_name %}
+            {% if message.attachment_available %}
+            <div class="message-attachment attachment-card">
+                {% if message.attachment_type == "image" %}
+                    <a class="attachment-image-link" data-image-url="{% url 'message_attachment' message.id %}" data-image-name="{{ message.attachment_name }}" href="{% url 'message_attachment' message.id %}" target="_blank" rel="noopener">
+                        <img src="{% url 'message_attachment' message.id %}" alt="{{ message.attachment_name }}" loading="lazy">
+                    </a>
+                    <div class="attachment-file-info"><strong>{{ message.attachment_name }}</strong><span class="attachment-size">{{ message.attachment_size|filesizeformat }}</span></div>
+                {% elif message.attachment_type == "audio" %}
+                    <strong class="attachment-file-name">{{ message.attachment_name }}</strong>
+                    <audio controls preload="none" src="{% url 'message_attachment' message.id %}">Audio playback is not supported by this browser.</audio>
+                    <a href="{% url 'message_attachment' message.id %}" download>{{ message.attachment_name }}</a>
+                    <span class="attachment-size">{{ message.attachment_size|filesizeformat }}</span>
+                {% elif message.attachment_type == "pdf" %}
+                    <span class="attachment-file-icon" aria-hidden="true">PDF</span>
+                    <div class="attachment-file-info"><strong>{{ message.attachment_name }}</strong><span class="attachment-size">{{ message.attachment_size|filesizeformat }}</span></div>
+                    <div class="attachment-actions">
+                        <a href="{% url 'message_attachment' message.id %}" target="_blank" rel="noopener">Open PDF</a>
+                        <a href="{% url 'message_attachment' message.id %}" download>Download</a>
+                        <button type="button" class="attachment-pdf-preview-button" data-preview-url="{% url 'message_attachment' message.id %}" data-preview-name="{{ message.attachment_name }}">Preview</button>
+                    </div>
+                {% else %}
+                    <span class="attachment-file-icon" aria-hidden="true">FILE</span>
+                    <div class="attachment-file-info"><strong>{{ message.attachment_name }}</strong><span class="attachment-size">{{ message.attachment_size|filesizeformat }}</span></div>
+                    <div class="attachment-actions">
+                        <a href="{% url 'message_attachment' message.id %}" target="_blank" rel="noopener">Open</a>
+                        <a href="{% url 'message_attachment' message.id %}" download>Download</a>
+                        {% if message.attachment_preview_url %}
+                            <button type="button" class="attachment-preview-button" data-preview-url="{{ message.attachment_preview_url }}" data-preview-name="{{ message.attachment_name }}">Preview</button>
+                        {% endif %}
+                    </div>
+                {% endif %}
+            </div>
+            {% else %}
+                <div class="message-attachment attachment-card attachment-unavailable">
+                    <strong>{{ message.attachment_name }}</strong>
+                    <span>This attachment is no longer available.</span>
+                </div>
+            {% endif %}
+        {% endif %}
+    </div>
+
+    {% empty %}
+
+    <div class="admin-card">
+        <p>No messages in this conversation.</p>
+    </div>
+
+    {% endfor %}
+
+</div>
+
+{% endblock %}

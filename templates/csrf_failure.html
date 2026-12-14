@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+
+{% block title %}Refresh Required | AI Chatbot{% endblock %}
+
+{% block content %}
+<main class="csrf-recovery">
+    <div class="csrf-recovery-card">
+        <span class="auth-eyebrow">SECURITY CHECK</span>
+        <h1>This page needs a refresh</h1>
+        <p>Your security token expired or changed in another tab. Refresh the page and submit again; your account remains protected.</p>
+        <button type="button" class="auth-btn" onclick="window.location.replace(window.location.pathname + window.location.search)">Refresh and retry</button>
+        <a href="{% url 'login' %}">Return to sign in</a>
+    </div>
+</main>
+{% endblock %}

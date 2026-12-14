@@ -1,0 +1,247 @@
+{% extends 'admin_base.html' %}
+
+{% block title %}Admin Dashboard{% endblock %}
+
+{% block admin_content %}
+
+<div class="admin-header-row">
+    <div>
+        <h1>Admin Dashboard</h1>
+        <p>Welcome, {{ request.user.username }}! Click any username to view their conversation history.</p>
+    </div>
+
+    <div class="admin-actions">
+        <a href="{% url 'admin_users' %}?role=users" class="admin-btn admin-btn-primary">
+            View Users
+        </a>
+        <a href="{% url 'admin_users' %}?role=admins" class="admin-btn admin-btn-secondary">
+            View Admins
+        </a>
+    </div>
+</div>
+
+<div class="admin-stats">
+
+    <a href="{% url 'admin_dashboard' %}?card=total_accounts"
+       class="stat-card {% if card == 'total_accounts' %}active{% endif %}">
+        <h3>Total Accounts</h3>
+        <h1>{{ total_users }}</h1>
+    </a>
+
+    <a href="{% url 'admin_dashboard' %}?card=users"
+       class="stat-card {% if card == 'users' %}active{% endif %}">
+        <h3>Registered Users</h3>
+        <h1>{{ total_regular_users }}</h1>
+    </a>
+
+    <a href="{% url 'admin_dashboard' %}?card=admins"
+       class="stat-card {% if card == 'admins' %}active{% endif %}">
+        <h3>Total Admins</h3>
+        <h1>{{ total_admins }}</h1>
+    </a>
+
+    <a href="{% url 'admin_dashboard' %}?card=active"
+       class="stat-card {% if card == 'active' %}active{% endif %}">
+        <h3>Active Users</h3>
+        <h1>{{ active_users }}</h1>
+    </a>
+
+    <a href="{% url 'admin_dashboard' %}?card=blocked"
+       class="stat-card {% if card == 'blocked' %}active{% endif %}">
+        <h3>Blocked Users</h3>
+        <h1>{{ inactive_users }}</h1>
+    </a>
+
+    <a href="{% url 'admin_dashboard' %}?card=chats"
+       class="stat-card {% if card == 'chats' %}active{% endif %}">
+        <h3>Total Chats</h3>
+        <h1>{{ total_chats }}</h1>
+    </a>
+
+    <a href="{% url 'admin_dashboard' %}?card=messages"
+       class="stat-card {% if card == 'messages' %}active{% endif %}">
+        <h3>Total Messages</h3>
+        <h1>{{ total_messages }}</h1>
+    </a>
+
+</div>
+
+{% if selected_user %}
+<section class="admin-user-history-panel" id="user-conversations">
+    <div class="admin-header-row">
+        <div>
+            <h2>Conversation History: {{ selected_user.username }}</h2>
+            <p>{{ selected_user.email|default:"No email" }} &bull; {{ selected_user_conversations|length }} conversation(s)</p>
+        </div>
+
+        <a href="{% url 'admin_dashboard' %}" class="admin-btn admin-btn-secondary">
+            Close History
+        </a>
+    </div>
+
+    {% if selected_user_conversations %}
+        <div class="admin-history-grid">
+            {% for conv in selected_user_conversations %}
+                <div class="admin-history-card">
+                    <div class="admin-history-card-title">{{ conv.title }}</div>
+                    <div class="admin-history-card-meta">
+                        {{ conv.message_count }} message(s) &bull; Updated {{ conv.updated_at|date:"d M Y H:i" }}
+                    </div>
+                    {% with first_msg=conv.preview_messages.0 %}
+                        {% if first_msg %}
+                            <div class="admin-history-preview">
+                                <strong>{{ first_msg.get_role_display }}:</strong> {{ first_msg.content|truncatechars:140 }}
+                            </div>
+                        {% endif %}
+                    {% endwith %}
+                    <div>
+                        <a href="{% url 'admin_conversation_detail' conv.id %}"
+                           class="admin-btn admin-btn-sm admin-btn-primary">
+                            Open Conversation
+                        </a>
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p>This user has no conversation history yet.</p>
+    {% endif %}
+    {% if selected_user_conversations.has_other_pages %}
+        <nav class="admin-pagination" aria-label="User conversation pages">
+            {% if selected_user_conversations.has_previous %}<a class="admin-btn admin-btn-secondary" href="?user_id={{ selected_user.id }}&amp;conversation_page={{ selected_user_conversations.previous_page_number }}#user-conversations">Previous</a>{% endif %}
+            <span>Page {{ selected_user_conversations.number }} of {{ selected_user_conversations.paginator.num_pages }}</span>
+            {% if selected_user_conversations.has_next %}<a class="admin-btn admin-btn-secondary" href="?user_id={{ selected_user.id }}&amp;conversation_page={{ selected_user_conversations.next_page_number }}#user-conversations">Next</a>{% endif %}
+        </nav>
+    {% endif %}
+</section>
+{% endif %}
+
+{% url 'admin_dashboard' as dashboard_url %}
+{% include '_admin_filter_bar.html' with form_action=dashboard_url reset_url=dashboard_url role_hidden='' %}
+
+{% if card == 'chats' %}
+<section class="admin-table-container">
+    <div class="admin-header-row">
+        <h2>All Chats ({{ card_conversations|length }})</h2>
+    </div>
+    <table class="admin-table">
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>User</th>
+                <th>Title</th>
+                <th>Messages</th>
+                <th>Last Updated</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for conv in card_conversations %}
+            <tr>
+                <td>{{ conv.id }}</td>
+                <td>{{ conv.user.username }}</td>
+                <td class="admin-text-wrap">{{ conv.title }}</td>
+                <td>{{ conv.message_count }}</td>
+                <td>{{ conv.updated_at|date:"d M Y H:i" }}</td>
+                <td>
+                    <a href="{% url 'admin_conversation_detail' conv.id %}" class="admin-btn admin-btn-sm admin-btn-primary">
+                        View Chat History
+                    </a>
+                </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="6">No chats found.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% if card_conversations.has_other_pages %}
+        <nav class="admin-pagination" aria-label="Chat pages">
+            {% if card_conversations.has_previous %}<a class="admin-btn admin-btn-secondary" href="?card=chats&amp;page={{ card_conversations.previous_page_number }}">Previous</a>{% endif %}
+            <span>Page {{ card_conversations.number }} of {{ card_conversations.paginator.num_pages }}</span>
+            {% if card_conversations.has_next %}<a class="admin-btn admin-btn-secondary" href="?card=chats&amp;page={{ card_conversations.next_page_number }}">Next</a>{% endif %}
+        </nav>
+    {% endif %}
+</section>
+{% elif card == 'messages' %}
+<section class="admin-table-container">
+    <div class="admin-header-row">
+        <h2>All Messages ({{ card_messages|length }})</h2>
+    </div>
+    <table class="admin-table">
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>User</th>
+                <th>Conversation</th>
+                <th>Role</th>
+                <th>Content</th>
+                <th>Time</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for msg in card_messages %}
+            <tr>
+                <td>{{ msg.id }}</td>
+                <td>{{ msg.conversation.user.username }}</td>
+                <td>
+                    <a href="{% url 'admin_conversation_detail' msg.conversation.id %}" class="admin-link">
+                        {{ msg.conversation.title }}
+                    </a>
+                </td>
+                <td>
+                    <span class="role-badge {% if msg.role == 'user' %}role-user{% else %}role-assistant{% endif %}">
+                        {{ msg.get_role_display }}
+                    </span>
+                </td>
+                <td class="admin-text-wrap">{{ msg.content|truncatechars:140 }}</td>
+                <td>{{ msg.created_at|date:"d M Y H:i" }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="6">No messages found.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% elif card == 'total_accounts' or card == 'active' or card == 'blocked' %}
+<section class="admin-table-container">
+    <div class="admin-header-row">
+        <h2>
+            {% if card == 'active' %}Active Accounts{% elif card == 'blocked' %}Blocked Accounts{% else %}All Accounts{% endif %}
+            ({{ all_filtered_users_count }})
+        </h2>
+    </div>
+    {% include '_admin_user_table.html' with table_users=all_filtered_users show_full_name=all_filtered_has_full_names next_page='admin_dashboard' pagination_query=all_users_pagination_query page_param='page' empty_message='No accounts match the selected criteria.' %}
+</section>
+{% elif card == 'users' %}
+<section class="admin-table-container" id="registered-users">
+    <div class="admin-header-row">
+        <h2>Registered Users ({{ regular_users_count }})</h2>
+    </div>
+    {% include '_admin_user_table.html' with table_users=regular_users show_full_name=regular_has_full_names next_page='admin_dashboard' pagination_query=regular_pagination_query page_param=regular_page_param empty_message='No registered users match the selected filters.' %}
+</section>
+{% elif card == 'admins' %}
+<section class="admin-table-container" id="admin-accounts">
+    <div class="admin-header-row">
+        <h2>Admin Accounts ({{ admin_accounts_count }})</h2>
+    </div>
+    {% include '_admin_user_table.html' with table_users=admin_accounts show_full_name=admin_has_full_names next_page='admin_dashboard' pagination_query=admin_pagination_query page_param=admin_page_param empty_message='No admin accounts match the selected filters.' %}
+</section>
+{% else %}
+<section class="admin-table-container" id="registered-users">
+    <div class="admin-header-row">
+        <h2>Registered Users ({{ regular_users_count }})</h2>
+    </div>
+
+    {% include '_admin_user_table.html' with table_users=regular_users show_full_name=regular_has_full_names next_page='admin_dashboard' pagination_query=regular_pagination_query page_param=regular_page_param empty_message='No registered users match the selected filters.' %}
+</section>
+
+<section class="admin-table-container admin-section-gap" id="admin-accounts">
+    <div class="admin-header-row">
+        <h2>Admin Accounts ({{ admin_accounts_count }})</h2>
+    </div>
+
+    {% include '_admin_user_table.html' with table_users=admin_accounts show_full_name=admin_has_full_names next_page='admin_dashboard' pagination_query=admin_pagination_query page_param=admin_page_param empty_message='No admin accounts match the selected filters.' %}
+</section>
+{% endif %}
+
+{% endblock %}

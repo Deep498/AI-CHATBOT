@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Delete Account | AI Chatbot{% endblock %}
+
+{% block extra_css %}
+    <link rel="stylesheet" href="{% static 'css/admin.css' %}">
+{% endblock %}
+
+{% block content %}
+
+<div class="auth-container">
+    <div style="width: 100%; max-width: 640px;">
+        <div class="admin-header-row">
+            <div>
+                <h1>Delete Account</h1>
+                <p>This action cannot be undone.</p>
+            </div>
+            <div class="delete-page-actions">
+                {% include '_theme_toggle.html' with compact=True %}
+                <a href="{% url 'profile' %}" class="admin-btn admin-btn-secondary">
+                    Back to Profile
+                </a>
+            </div>
+        </div>
+
+        {% include '_delete_account_card.html' %}
+    </div>
+</div>
+
+{% endblock %}

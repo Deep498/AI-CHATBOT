@@ -1,0 +1,52 @@
+{% extends 'admin_base.html' %}
+
+{% block title %}
+    {% if role == 'admins' %}
+        Admins | Admin Panel
+    {% elif role == 'users' %}
+        Users | Admin Panel
+    {% else %}
+        All Accounts | Admin Panel
+    {% endif %}
+{% endblock %}
+
+{% block admin_content %}
+
+<div class="admin-header-row">
+    <div>
+        <h1>
+            {% if role == 'admins' %}
+                Admin Accounts
+            {% elif role == 'users' %}
+                Registered Users
+            {% else %}
+                All Accounts
+            {% endif %}
+        </h1>
+        <p>Search, filter, sort, edit, block/unblock, or click any username to view conversation history.</p>
+    </div>
+</div>
+
+<div class="admin-tabs">
+    <a href="{% url 'admin_users' %}?role=all"
+       class="admin-tab {% if role == 'all' %}active{% endif %}">
+        All Accounts
+    </a>
+    <a href="{% url 'admin_users' %}?role=users"
+       class="admin-tab {% if role == 'users' %}active{% endif %}">
+        Users Only
+    </a>
+    <a href="{% url 'admin_users' %}?role=admins"
+       class="admin-tab {% if role == 'admins' %}active{% endif %}">
+        Admins Only
+    </a>
+</div>
+
+{% url 'admin_users' as users_url %}
+{% include '_admin_filter_bar.html' with form_action=users_url reset_url=users_url|add:'?role='|add:role role_hidden=role %}
+
+<section class="admin-table-container">
+    {% include '_admin_user_table.html' with table_users=users show_full_name=has_full_names next_page='admin_users' pagination_query=pagination_query empty_message='No accounts match your search or filter criteria.' %}
+</section>
+
+{% endblock %}

@@ -1,0 +1,147 @@
+{% extends 'admin_base.html' %}
+
+{% block title %}Conversations | Admin Panel{% endblock %}
+
+{% block admin_content %}
+
+<div class="admin-header-row">
+    <div>
+        <h1>Conversations</h1>
+        <p>Filter by username, date, or time, and click any conversation to view the complete chat history.</p>
+    </div>
+</div>
+
+<form method="GET" action="{% url 'admin_messages' %}" class="admin-filter-bar">
+    <input type="text"
+           name="q"
+           value="{{ query }}"
+           placeholder="Search title, username, or message..."
+           class="admin-search-input">
+
+    <select name="username" class="admin-select" aria-label="Filter by username">
+        <option value="">All Users</option>
+        {% for uname in all_usernames %}
+            <option value="{{ uname }}" {% if username_filter == uname %}selected{% endif %}>
+                {{ uname }}
+            </option>
+        {% endfor %}
+    </select>
+
+    <input type="date"
+           name="date_from"
+           value="{{ date_from }}"
+           class="admin-date-input"
+           title="From date"
+           aria-label="From date">
+
+    <input type="date"
+           name="date_to"
+           value="{{ date_to }}"
+           class="admin-date-input"
+           title="To date"
+           aria-label="To date">
+
+    <input type="time"
+           name="time_from"
+           value="{{ time_from }}"
+           class="admin-date-input"
+           title="From time"
+           aria-label="From time">
+
+    <input type="time"
+           name="time_to"
+           value="{{ time_to }}"
+           class="admin-date-input"
+           title="To time"
+           aria-label="To time">
+
+    <select name="sort" class="admin-select" aria-label="Sort conversations">
+        <option value="-updated_at" {% if sort == '-updated_at' %}selected{% endif %}>Newest First</option>
+        <option value="updated_at" {% if sort == 'updated_at' %}selected{% endif %}>Oldest First</option>
+        <option value="-created_at" {% if sort == '-created_at' %}selected{% endif %}>Created (Newest)</option>
+        <option value="created_at" {% if sort == 'created_at' %}selected{% endif %}>Created (Oldest)</option>
+        <option value="username" {% if sort == 'username' %}selected{% endif %}>Username (A-Z)</option>
+        <option value="-username" {% if sort == '-username' %}selected{% endif %}>Username (Z-A)</option>
+    </select>
+
+    <button type="submit" class="admin-btn admin-btn-primary">
+        Apply
+    </button>
+
+    {% if query or username_filter or date_from or date_to or time_from or time_to or sort != '-updated_at' %}
+        <a href="{% url 'admin_messages' %}" class="admin-btn admin-btn-secondary">
+            Reset
+        </a>
+    {% endif %}
+</form>
+
+<section class="admin-table-container">
+
+    <table class="admin-table">
+
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>User</th>
+                <th>Conversation Title</th>
+                <th>Messages</th>
+                <th>Created</th>
+                <th>Last Updated</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+
+        <tbody>
+
+            {% for conv in conversations %}
+
+            <tr>
+                <td>{{ conv.id }}</td>
+                <td>
+                    <a href="{% url 'admin_messages' %}?username={{ conv.user.username|urlencode }}"
+                       class="admin-link"
+                       title="Show only {{ conv.user.username }}'s conversations">
+                        {{ conv.user.username }}
+                    </a>
+                </td>
+                <td class="admin-text-wrap">
+                    <a href="{% url 'admin_conversation_detail' conv.id %}" class="admin-link">
+                        {{ conv.title }}
+                    </a>
+                </td>
+                <td>{{ conv.message_count }}</td>
+                <td>{{ conv.created_at|date:"d M Y H:i" }}</td>
+                <td>{{ conv.updated_at|date:"d M Y H:i" }}</td>
+                <td>
+                    <a href="{% url 'admin_conversation_detail' conv.id %}"
+                       class="admin-btn admin-btn-sm admin-btn-primary">
+                        View Chat History
+                    </a>
+                </td>
+            </tr>
+
+            {% empty %}
+
+            <tr>
+                <td colspan="7">
+                    No conversations match your filter criteria.
+                </td>
+            </tr>
+
+            {% endfor %}
+
+        </tbody>
+
+    </table>
+
+</section>
+
+{% if conversations.has_other_pages %}
+<nav class="admin-pagination" aria-label="Conversation pages">
+    {% if conversations.has_previous %}<a class="admin-btn admin-btn-secondary" href="?{% if pagination_query %}{{ pagination_query }}&amp;{% endif %}page={{ conversations.previous_page_number }}">Previous</a>{% endif %}
+    <span>Page {{ conversations.number }} of {{ conversations.paginator.num_pages }}</span>
+    {% if conversations.has_next %}<a class="admin-btn admin-btn-secondary" href="?{% if pagination_query %}{{ pagination_query }}&amp;{% endif %}page={{ conversations.next_page_number }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+
+{% endblock %}

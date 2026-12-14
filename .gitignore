@@ -1,0 +1,43 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+db.sqlite3
+staticfiles/
+media/
+
+# Virtual Environment
+.venv/
+venv/
+env/
+
+# Secret Environment Variables
+.env
+.env.*
+!.env.example
+
+# Python Cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Local Database
+db.sqlite3
+db.sqlite3-journal
+
+# Uploaded Files
+media/
+
+# Collected Static Files
+staticfiles/
+
+# IDE Settings
+.idea/
+.vscode/
+
+# Log Files
+*.log
+
+# Operating System Files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}My Profile | AI Chatbot{% endblock %}
+
+{% block extra_css %}
+    <link rel="stylesheet" href="{% static 'css/admin.css' %}">
+{% endblock %}
+
+{% block content %}
+
+<div class="profile-page">
+    <div class="profile-shell">
+        <header class="profile-page-heading">
+            <div>
+                <span class="profile-eyebrow">ACCOUNT SETTINGS</span>
+                <h1>Personal profile</h1>
+                <p>Keep your account details up to date.</p>
+            </div>
+            <div class="profile-heading-actions">
+                {% include '_theme_toggle.html' with compact=True %}
+                <a href="{% url 'dashboard' %}" class="profile-back-link">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m15 18-6-6 6-6"></path>
+                    </svg>
+                    Back to chat
+                </a>
+            </div>
+        </header>
+
+        <section class="profile-overview-card">
+            <div class="profile-overview-avatar" aria-hidden="true">
+                <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="12" cy="7" r="4"></circle>
+                </svg>
+            </div>
+            <div class="profile-overview-copy">
+                <span class="profile-eyebrow">YOUR ACCOUNT</span>
+                <h2>{{ request.user.get_full_name|default:request.user.username }}</h2>
+                <p>{{ request.user.email|default:"Add an email address to your profile" }}</p>
+            </div>
+            <span class="profile-status">
+                <span></span>
+                Active account
+            </span>
+        </section>
+
+        {% url 'dashboard' as dash_url %}
+        {% include '_profile_form.html' with back_url=dash_url %}
+    </div>
+</div>
+
+{% endblock %}

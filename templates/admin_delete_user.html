@@ -1,0 +1,43 @@
+{% extends 'admin_base.html' %}
+
+{% block title %}Delete User | Admin Panel{% endblock %}
+
+{% block admin_content %}
+
+<div class="admin-header-row">
+    <div>
+        <h1>Delete User</h1>
+        <p>Confirm permanent deletion of this user account.</p>
+    </div>
+
+    <a href="{% url 'admin_users' %}" class="admin-btn admin-btn-secondary">
+        Back to Users
+    </a>
+</div>
+
+<div class="admin-card">
+
+    <p>Are you sure you want to permanently delete this user? This will also remove all of their conversations and messages.</p>
+
+    <div class="admin-delete-summary">
+        <div><strong>Username:</strong> {{ target_user.username }}</div>
+        <div><strong>Email:</strong> {{ target_user.email|default:"-" }}</div>
+        <div><strong>Status:</strong> {% if target_user.is_active %}Active{% else %}Blocked{% endif %}</div>
+        <div><strong>Joined:</strong> {{ target_user.date_joined|date:"d M Y" }}</div>
+    </div>
+
+    <form method="POST">
+        {% csrf_token %}
+        <div class="admin-form-actions">
+            <button type="submit" class="admin-btn admin-btn-danger">
+                Confirm Delete
+            </button>
+            <a href="{% url 'admin_users' %}" class="admin-btn admin-btn-secondary">
+                Cancel
+            </a>
+        </div>
+    </form>
+
+</div>
+
+{% endblock %}
