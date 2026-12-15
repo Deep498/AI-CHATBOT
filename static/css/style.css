@@ -2920,6 +2920,79 @@ body {
     line-height: 1.8;
 }
 
+.message-content p {
+    margin: 0 0 0.8em;
+}
+
+.message-content h1,
+.message-content h2,
+.message-content h3,
+.message-content h4,
+.message-content h5,
+.message-content h6 {
+    margin: 1em 0 0.45em;
+    color: var(--app-text);
+    line-height: 1.35;
+}
+
+.message-content pre,
+.message-content code {
+    border-radius: 6px;
+    background: rgba(15, 23, 42, 0.58);
+    font-family: Consolas, "Courier New", monospace;
+}
+
+.message-content code {
+    padding: 0.12em 0.35em;
+    overflow-wrap: anywhere;
+}
+
+.message-content pre {
+    max-width: 100%;
+    padding: 12px;
+    overflow-x: auto;
+}
+
+.message-content pre code {
+    padding: 0;
+    white-space: pre;
+}
+
+.message-content blockquote {
+    margin: 0.8em 0;
+    padding: 0.15em 0 0.15em 0.9em;
+    border-left: 3px solid var(--app-accent);
+    color: var(--app-muted);
+}
+
+.markdown-table-wrap {
+    max-width: 100%;
+    margin: 0.9em 0;
+    overflow-x: auto;
+    border: 1px solid var(--app-border);
+    border-radius: 9px;
+    -webkit-overflow-scrolling: touch;
+}
+
+.markdown-table-wrap table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.markdown-table-wrap th,
+.markdown-table-wrap td {
+    min-width: 90px;
+    padding: 8px 11px;
+    border: 1px solid var(--app-border);
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.markdown-table-wrap th {
+    background: rgba(16, 163, 127, 0.1);
+}
+
 .welcome .logo {
     width: 62px;
     height: 62px;
@@ -2946,10 +3019,27 @@ body {
 
 .chat-input {
     min-height: 62px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
     padding: 11px 12px;
     border-color: rgba(255, 255, 255, 0.12);
     border-radius: 18px;
     background: linear-gradient(145deg, #24272d, #1d2025);
+}
+
+.chat-input-controls {
+    display: flex;
+    width: 100%;
+    min-height: 40px;
+    align-items: center;
+    gap: 10px;
+}
+
+.chat-input-controls textarea {
+    flex: 1;
+    min-width: 0;
 }
 
 .chat-input textarea {
@@ -3292,9 +3382,19 @@ body {
 }
 
 .attachment-card .attachment-file-info strong,
+.attachment-card .attachment-file-info a,
 .attachment-card .attachment-file-name {
     color: #e5eaf0;
     font-size: 13px;
+}
+
+.attachment-card .attachment-file-info a {
+    font-weight: 650;
+    text-decoration: none;
+}
+
+.attachment-card .attachment-file-info a:hover {
+    text-decoration: underline;
 }
 
 .attachment-card .attachment-size {
@@ -3438,6 +3538,7 @@ body {
 }
 
 :root[data-theme="light"] .attachment-card .attachment-file-info strong,
+:root[data-theme="light"] .attachment-card .attachment-file-info a,
 :root[data-theme="light"] .attachment-card .attachment-file-name {
     color: #263345;
 }
@@ -3641,31 +3742,132 @@ body {
 
 .attachment-preview {
     display: flex;
-    flex-wrap: wrap;
+    width: 100%;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
     gap: 8px;
-    padding: 4px 0 8px;
+    padding: 3px 1px 10px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
     background: transparent;
     border: none;
+    scrollbar-width: thin;
 }
 
-.attachment-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 11px;
-    border-radius: 10px;
-    background: var(--bg-elevated, #27272a);
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
-    font-size: 12.5px;
-    color: var(--text-primary, #e4e4e7);
+.attachment-preview-card {
+    position: relative;
+    flex: 0 0 126px;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 12px;
+    background: rgba(10, 12, 16, 0.56);
+    scroll-snap-align: start;
 }
 
-.attachment-chip-remove {
-    background: transparent;
-    border: none;
+.attachment-preview-link {
+    display: flex;
+    min-height: 122px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 7px;
+    color: #e5e7eb;
+    text-decoration: none;
+}
+
+.attachment-preview-link:hover .attachment-preview-filename {
+    text-decoration: underline;
+}
+
+.attachment-preview-thumbnail,
+.attachment-preview-file-icon {
+    display: grid;
+    width: 100%;
+    height: 82px;
+    flex: 0 0 82px;
+    place-items: center;
+    object-fit: cover;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.07);
+}
+
+.attachment-preview-file-icon {
+    color: #a7f3d0;
+    font-size: 12px;
+    font-weight: 750;
+    letter-spacing: 0.04em;
+}
+
+.attachment-preview-file-icon.pdf {
     color: #fca5a5;
-    font-size: 15px;
-    line-height: 1;
-    padding: 0 2px;
+}
+
+.attachment-preview-filename {
+    display: -webkit-box;
+    min-height: 2.4em;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font-size: 11px;
+    line-height: 1.2;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.attachment-preview .attachment-preview-remove {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    display: grid;
+    width: 25px;
+    height: 25px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 50%;
+    color: #ffffff;
+    background: rgba(17, 19, 24, 0.82);
     cursor: pointer;
+}
+
+.attachment-preview .attachment-preview-remove:hover {
+    background: rgba(185, 28, 28, 0.9);
+}
+
+:root[data-theme="light"] .attachment-preview-card {
+    border-color: rgba(15, 23, 42, 0.13);
+    background: #f8fafc;
+}
+
+:root[data-theme="light"] .attachment-preview-link {
+    color: #263345;
+}
+
+:root[data-theme="light"] .attachment-preview-file-icon {
+    background: rgba(15, 23, 42, 0.07);
+}
+
+@media (max-width: 600px) {
+    .chat-input {
+        padding: 9px 10px;
+    }
+
+    .chat-input-controls {
+        gap: 6px;
+    }
+
+    .attachment-preview-card {
+        flex-basis: 110px;
+    }
+
+    .attachment-preview-link {
+        min-height: 112px;
+    }
+
+    .attachment-preview-thumbnail,
+    .attachment-preview-file-icon {
+        height: 72px;
+        flex-basis: 72px;
+    }
 }

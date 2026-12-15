@@ -39,6 +39,15 @@ class SupabaseStorage(Storage):
 
         return unique
 
+    def create_signed_upload_url(self, name):
+        try:
+            return self.bucket.create_signed_upload_url(name)
+
+        except Exception as exc:
+            raise OSError(
+                "Supabase attachment upload URL could not be created."
+            ) from exc
+
     def _save(self, name, content):
         try:
             content.seek(0)

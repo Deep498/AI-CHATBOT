@@ -24,6 +24,11 @@ urlpatterns = [
     path("account/delete/", views.delete_own_account, name="delete_own_account"),
 
     path("api/chat/", views.send_message, name="send_message"),
+    path(
+        "api/attachment-upload-urls/",
+        views.create_attachment_upload_urls,
+        name="create_attachment_upload_urls",
+    ),
 
     path(
         "api/conversation/<int:conversation_id>/",

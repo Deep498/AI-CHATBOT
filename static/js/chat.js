@@ -18,10 +18,40 @@ let currentConversationId = null;
 let isLoading = false;
 let usedVoiceInput = false;
 let selectedFiles = [];
+const selectedFilePreviewUrls = new WeakMap();
 let recognition = null;
 let isListening = false;
 let currentAbortController = null;
 const MAX_FILES_PER_MESSAGE = 5;
+const PREVIEWABLE_TEXT_EXTENSIONS = new Set([
+    "txt", "csv", "py", "js", "jsx", "ts", "tsx", "java", "c", "h",
+    "cpp", "hpp", "cs", "go", "rs", "php", "rb", "swift", "kt", "dart",
+    "sql", "sh", "bash", "html", "css", "scss", "json", "jsonl", "yaml",
+    "yml", "toml", "xml", "md", "markdown", "r", "ps1", "bat", "vue",
+    "svelte", "ipynb", "ini", "cfg", "conf", "log"
+]);
+
+function getSelectedFilePreviewUrl(file) {
+    if (selectedFilePreviewUrls.has(file)) {
+        return selectedFilePreviewUrls.get(file);
+    }
+
+    const extension = file.name.split(".").pop().toLowerCase();
+    const previewFile = PREVIEWABLE_TEXT_EXTENSIONS.has(extension)
+        ? new Blob([file], { type: "text/plain;charset=utf-8" })
+        : file;
+    const url = URL.createObjectURL(previewFile);
+    selectedFilePreviewUrls.set(file, url);
+    return url;
+}
+
+function releaseSelectedFilePreview(file) {
+    const url = selectedFilePreviewUrls.get(file);
+    if (url) {
+        URL.revokeObjectURL(url);
+        selectedFilePreviewUrls.delete(file);
+    }
+}
 
 function renderAttachmentPreview() {
     if (!attachmentPreview) return;
@@ -31,26 +61,54 @@ function renderAttachmentPreview() {
         return;
     }
     selectedFiles.forEach((file, index) => {
-        const chip = document.createElement("span");
-        chip.className = "attachment-chip";
+        const card = document.createElement("div");
+        card.className = "attachment-preview-card";
 
-        const label = document.createElement("span");
-        label.textContent = `📎 ${file.name || "pasted-file"}`;
+        const previewLink = document.createElement("a");
+        previewLink.className = "attachment-preview-link";
+        previewLink.href = getSelectedFilePreviewUrl(file);
+        previewLink.target = "_blank";
+        previewLink.rel = "noopener noreferrer";
+        previewLink.title = `Open preview of ${file.name || "file"}`;
+
+        const extension = file.name.includes(".")
+            ? file.name.split(".").pop().toUpperCase()
+            : "";
+        const isImage = file.type.startsWith("image/") ||
+            /\.(png|jpe?g|gif|webp)$/i.test(file.name);
+        if (isImage) {
+            const thumbnail = document.createElement("img");
+            thumbnail.className = "attachment-preview-thumbnail";
+            thumbnail.src = getSelectedFilePreviewUrl(file);
+            thumbnail.alt = file.name || "Image preview";
+            previewLink.appendChild(thumbnail);
+        } else {
+            const fileIcon = document.createElement("span");
+            fileIcon.className = `attachment-preview-file-icon${extension === "PDF" ? " pdf" : ""}`;
+            fileIcon.setAttribute("aria-hidden", "true");
+            fileIcon.textContent = extension.slice(0, 5) || "FILE";
+            previewLink.appendChild(fileIcon);
+        }
+
+        const filename = document.createElement("span");
+        filename.className = "attachment-preview-filename";
+        filename.textContent = file.name || "pasted-file";
+        previewLink.appendChild(filename);
 
         const removeBtn = document.createElement("button");
         removeBtn.type = "button";
-        removeBtn.className = "attachment-chip-remove";
+        removeBtn.className = "attachment-preview-remove";
         removeBtn.setAttribute("aria-label", `Remove ${file.name || "file"}`);
         removeBtn.textContent = "×";
         removeBtn.addEventListener("click", () => {
             selectedFiles.splice(index, 1);
+            releaseSelectedFilePreview(file);
             if (fileInput && !selectedFiles.length) fileInput.value = "";
             renderAttachmentPreview();
         });
 
-        chip.appendChild(label);
-        chip.appendChild(removeBtn);
-        attachmentPreview.appendChild(chip);
+        card.append(previewLink, removeBtn);
+        attachmentPreview.appendChild(card);
     });
     attachmentPreview.hidden = false;
 }
@@ -74,6 +132,167 @@ function speakText(text) {
     utterance.rate = 1.0;
     utterance.pitch = 1.0;
     window.speechSynthesis.speak(utterance);
+}
+
+function escapeMarkdownHtml(text) {
+    return text.replace(/[&<>"']/g, character => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    })[character]);
+}
+
+function renderMarkdownInline(text) {
+    return escapeMarkdownHtml(text)
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+        .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>")
+        .replace(/~~(.+?)~~/g, "<del>$1</del>")
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (match, label, url) => {
+            return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+        });
+}
+
+function renderMarkdown(text) {
+    const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+    const blocks = [];
+    let paragraph = [];
+    let listItems = [];
+    let listType = "";
+    let codeLines = null;
+
+    const flushParagraph = () => {
+        if (paragraph.length) {
+            blocks.push(`<p>${paragraph.map(renderMarkdownInline).join("<br>")}</p>`);
+            paragraph = [];
+        }
+    };
+    const flushList = () => {
+        if (listItems.length) {
+            blocks.push(`<${listType}>${listItems.map(item => `<li>${renderMarkdownInline(item)}</li>`).join("")}</${listType}>`);
+            listItems = [];
+            listType = "";
+        }
+    };
+    const tableCells = line => line.trim().replace(/^\||\|$/g, "").split("|").map(cell => cell.trim());
+    const isTableRule = line => tableCells(line).every(cell => /^:?-{3,}:?$/.test(cell));
+
+    for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index];
+        if (line.trim().startsWith("```")) {
+            flushParagraph();
+            flushList();
+            if (codeLines) {
+                blocks.push(`<pre><code>${escapeMarkdownHtml(codeLines.join("\n"))}</code></pre>`);
+                codeLines = null;
+            } else {
+                codeLines = [];
+            }
+            continue;
+        }
+        if (codeLines) {
+            codeLines.push(line);
+            continue;
+        }
+
+        const nextLine = lines[index + 1] || "";
+        if (line.includes("|") && nextLine.includes("|") && isTableRule(nextLine)) {
+            flushParagraph();
+            flushList();
+            const headers = tableCells(line);
+            const rows = [];
+            index += 2;
+            while (index < lines.length && lines[index].includes("|") && lines[index].trim()) {
+                rows.push(tableCells(lines[index]));
+                index += 1;
+            }
+            index -= 1;
+            blocks.push(
+                `<div class="markdown-table-wrap"><table><thead><tr>${headers.map(cell => `<th>${renderMarkdownInline(cell)}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${headers.map((_, cellIndex) => `<td>${renderMarkdownInline(row[cellIndex] || "")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
+            );
+            continue;
+        }
+        if (!line.trim()) {
+            flushParagraph();
+            flushList();
+            continue;
+        }
+
+        const heading = line.match(/^(#{1,6})\s+(.+)$/);
+        const list = line.match(/^\s*(?:[-*+]|\d+\.)\s+(.+)$/);
+        const quote = line.match(/^\s*>\s?(.*)$/);
+        if (heading) {
+            flushParagraph();
+            flushList();
+            const level = heading[1].length;
+            blocks.push(`<h${level}>${renderMarkdownInline(heading[2])}</h${level}>`);
+        } else if (list) {
+            flushParagraph();
+            const type = /^\s*\d+\./.test(line) ? "ol" : "ul";
+            if (listType && listType !== type) flushList();
+            listType = type;
+            listItems.push(list[1]);
+        } else if (quote) {
+            flushParagraph();
+            flushList();
+            blocks.push(`<blockquote>${renderMarkdownInline(quote[1])}</blockquote>`);
+        } else if (/^\s*([-*_])\s*\1\s*\1+\s*$/.test(line)) {
+            flushParagraph();
+            flushList();
+            blocks.push("<hr>");
+        } else {
+            paragraph.push(line);
+        }
+    }
+
+    if (codeLines) {
+        blocks.push(`<pre><code>${escapeMarkdownHtml(codeLines.join("\n"))}</code></pre>`);
+    }
+    flushParagraph();
+    flushList();
+    return blocks.join("");
+}
+
+async function uploadFilesToSupabase(files, csrfToken, signal) {
+    const response = await fetch(chatForm.dataset.uploadUrl, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": csrfToken
+        },
+        body: JSON.stringify({
+            files: files.map(file => ({
+                name: file.name,
+                size: file.size
+            }))
+        }),
+        signal
+    });
+    const data = await response.json();
+    if (!response.ok) {
+        throw new Error(data.error || "Unable to prepare file uploads.");
+    }
+
+    await Promise.all(data.uploads.map(async (upload, index) => {
+        const result = await fetch(upload.signed_url, {
+            method: "PUT",
+            headers: {
+                "Content-Type": files[index].type || "application/octet-stream"
+            },
+            body: files[index],
+            signal
+        });
+        if (!result.ok) {
+            throw new Error(`Could not upload ${files[index].name}. Please try again.`);
+        }
+    }));
+
+    return data.uploads.map((upload, index) => ({
+        path: upload.path,
+        name: files[index].name
+    }));
 }
 
 function attachAudioButton(messageDiv, text) {
@@ -252,6 +471,16 @@ function formatFileSize(bytes) {
     return `${size.toFixed(size < 10 ? 1 : 0)} ${unit}`;
 }
 
+function createAttachmentNameLink(name, url, className = "") {
+    const link = document.createElement("a");
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.className = className;
+    link.textContent = name;
+    return link;
+}
+
 function addAttachment(container, attachment) {
     if (!attachment) return;
     const wrapper = document.createElement("div");
@@ -290,14 +519,15 @@ function addAttachment(container, attachment) {
         wrapper.appendChild(link);
         const fileInfo = document.createElement("div");
         fileInfo.className = "attachment-file-info";
-        const fileName = document.createElement("strong");
-        fileName.textContent = name;
+        const fileName = createAttachmentNameLink(name, attachment.url);
         fileInfo.append(fileName, size);
         wrapper.appendChild(fileInfo);
     } else if (attachment.type === "audio") {
-        const fileName = document.createElement("strong");
-        fileName.className = "attachment-file-name";
-        fileName.textContent = name;
+        const fileName = createAttachmentNameLink(
+            name,
+            attachment.url,
+            "attachment-file-name"
+        );
         wrapper.appendChild(fileName);
         const audio = document.createElement("audio");
         audio.controls = true;
@@ -316,8 +546,7 @@ function addAttachment(container, attachment) {
         fileIcon.textContent = attachment.type === "pdf" ? "PDF" : "FILE";
         const fileInfo = document.createElement("div");
         fileInfo.className = "attachment-file-info";
-        const fileName = document.createElement("strong");
-        fileName.textContent = name;
+        const fileName = createAttachmentNameLink(name, attachment.url);
         fileInfo.append(fileName, size);
         const actions = document.createElement("div");
         actions.className = "attachment-actions";
@@ -382,7 +611,11 @@ function addMessage(role, message, metadata = {}) {
     const content = document.createElement("div");
 
     content.className = "message-content";
-    content.textContent = message;
+    if (role === "assistant") {
+        content.innerHTML = renderMarkdown(message);
+    } else {
+        content.textContent = message;
+    }
 
     messageDiv.appendChild(name);
     messageDiv.appendChild(content);
@@ -603,6 +836,7 @@ chatForm.addEventListener("submit", async function (event) {
     selectedFiles = [];
     if (fileInput) fileInput.value = "";
     renderAttachmentPreview();
+    filesToSend.forEach(releaseSelectedFilePreview);
 
     const aiContent = addMessage(
         "assistant",
@@ -621,7 +855,27 @@ chatForm.addEventListener("submit", async function (event) {
         ).value;
 
         let fetchOptions;
-        if (filesToSend.length) {
+        if (filesToSend.length && chatForm.dataset.vercelUploads === "true") {
+            const uploadedFiles = await uploadFilesToSupabase(
+                filesToSend,
+                csrfToken,
+                currentAbortController.signal
+            );
+            fetchOptions = {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": csrfToken
+                },
+                body: JSON.stringify({
+                    message: message,
+                    conversation_id: currentConversationId,
+                    is_voice: isVoiceRequest,
+                    attachments: uploadedFiles
+                }),
+                signal: currentAbortController.signal
+            };
+        } else if (filesToSend.length) {
             const formData = new FormData();
             formData.append("message", message);
             if (currentConversationId) {
@@ -680,7 +934,9 @@ chatForm.addEventListener("submit", async function (event) {
 
             updateHistory(
                 currentConversationId,
-                Array.from(message || (fileToSend && fileToSend.name) || "New Chat").slice(0, 60).join("")
+                Array.from(
+                    message || (filesToSend.length ? filesToSend[0].name : "New Chat")
+                ).slice(0, 60).join("")
             );
 
         }
@@ -715,8 +971,9 @@ chatForm.addEventListener("submit", async function (event) {
 
         fullResponse += decoder.decode();
 
-        aiContent.textContent =
-            fullResponse || "No response received.";
+        aiContent.innerHTML = renderMarkdown(
+            fullResponse || "The AI returned an empty response. Please try again."
+        );
 
         if (isVoiceRequest && fullResponse.trim()) {
             attachAudioButton(aiContent.parentElement, fullResponse);

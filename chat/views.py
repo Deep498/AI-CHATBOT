@@ -7,7 +7,10 @@ import io
 import json
 import logging
 import mimetypes
+import os
+import re
 import secrets
+import uuid
 import zipfile
 import xml.etree.ElementTree as ET
 
@@ -17,6 +20,8 @@ from pypdf import PdfReader
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
+from django.core.files.storage import default_storage
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.mail import send_mail
 from django.core.paginator import Paginator
 from django.contrib.auth.hashers import check_password, make_password
@@ -392,7 +397,11 @@ def dashboard_view(request):
     return render(
         request,
         "dashboard.html",
-        {"conversations": conversations, "history_query": query}
+        {
+            "conversations": conversations,
+            "history_query": query,
+            "vercel_uploads": bool(os.getenv("VERCEL_URL")),
+        }
     )
 
 
@@ -418,6 +427,20 @@ MAX_PDF_BYTES = 10 * 1024 * 1024
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 ALLOWED_DOCUMENT_EXTENSIONS = {"doc", "docx", "txt", "csv"}
 ALLOWED_AUDIO_EXTENSIONS = {"mp3", "wav", "m4a", "ogg", "webm"}
+ALLOWED_CODE_EXTENSIONS = {
+    "py", "js", "jsx", "ts", "tsx", "java", "c", "h", "cpp", "hpp",
+    "cs", "go", "rs", "php", "rb", "swift", "kt", "dart", "sql", "sh",
+    "bash", "html", "css", "scss", "json", "jsonl", "yaml", "yml", "toml",
+    "xml", "md", "markdown", "r", "ps1", "bat", "vue", "svelte", "ipynb",
+    "ini", "cfg", "conf", "log",
+}
+ALLOWED_TEXT_EXTENSIONS = {"txt", "csv"} | ALLOWED_CODE_EXTENSIONS
+ALLOWED_ATTACHMENT_EXTENSIONS = (
+    {"png", "jpg", "jpeg", "gif", "webp", "pdf"}
+    | ALLOWED_DOCUMENT_EXTENSIONS
+    | ALLOWED_CODE_EXTENSIONS
+    | ALLOWED_AUDIO_EXTENSIONS
+)
 MAX_DOCUMENT_TEXT_LENGTH = 15000
 MAX_DOCUMENT_XML_BYTES = 2 * 1024 * 1024
 
@@ -512,12 +535,12 @@ def _process_uploaded_file(uploaded_file):
             attachment_type="audio",
         )
 
-    if ext in ALLOWED_DOCUMENT_EXTENSIONS:
+    if ext in ALLOWED_DOCUMENT_EXTENSIONS or ext in ALLOWED_CODE_EXTENSIONS:
         if ext == "doc":
             raise ValueError(
                 "Legacy .doc files cannot be analyzed. Save the document as .docx or PDF and try again."
             )
-        if ext in {"txt", "csv"}:
+        if ext in ALLOWED_TEXT_EXTENSIONS:
             raw = uploaded_file.read(1024 * 1024 + 1)
             truncated = len(raw) > 1024 * 1024
             text_content = raw[:1024 * 1024].decode("utf-8-sig", errors="replace")
@@ -548,7 +571,7 @@ def _process_uploaded_file(uploaded_file):
         )
 
     raise ValueError(
-        "Supported attachments are images, PDF, DOC/DOCX, TXT, CSV, MP3, WAV, M4A, OGG, and WEBM."
+        "Supported attachments are images, PDF, DOCX, TXT, CSV, common code/text files, MP3, WAV, M4A, OGG, and WEBM."
     )
 
 
@@ -566,6 +589,123 @@ def _display_message_content(message):
     return "" if _is_generated_attachment_prompt(message) else message.content
 
 
+def _attachment_analysis_prompt(attachments):
+    descriptions = []
+    for attachment in attachments:
+        extension = attachment.name.rsplit(".", 1)[-1].lower()
+        if attachment.attachment_type == "image":
+            kind = "image"
+        elif attachment.attachment_type == "audio":
+            kind = "audio"
+        elif attachment.attachment_type == "pdf":
+            kind = "PDF"
+        elif extension in ALLOWED_CODE_EXTENSIONS:
+            kind = "code file"
+        else:
+            kind = "document"
+        descriptions.append(f"- {attachment.name} ({kind})")
+
+    return (
+        "Analyze every attached file and provide a detailed explanation based on "
+        "its actual contents. Do not ask the user to provide a question. Describe "
+        "visible image details and readable text, summarize documents and PDFs, "
+        "explain code purpose, structure, and important logic without claiming "
+        "you executed it, and summarize audio speech or sounds when clear. "
+        "For multiple files, cover each file and explain useful relationships "
+        "between them. Clearly identify anything unreadable or uncertain, and "
+        "do not invent details. Return a substantive analysis, not an empty response."
+        "\n\nAttachments:\n"
+        + "\n".join(descriptions)
+    )
+
+
+@never_cache
+@require_POST
+def create_attachment_upload_urls(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Please login first."}, status=401)
+
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid upload request."}, status=400)
+
+    files = data.get("files") if isinstance(data, dict) else None
+    if not isinstance(files, list) or not 1 <= len(files) <= 5:
+        return JsonResponse(
+            {"error": "Select between 1 and 5 files to upload."},
+            status=400,
+        )
+
+    uploads = []
+    for file_info in files:
+        if not isinstance(file_info, dict):
+            return JsonResponse({"error": "Invalid upload details."}, status=400)
+
+        name = os.path.basename(
+            str(file_info.get("name", "")).replace("\\", "/")
+        )[:255]
+        extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        try:
+            size = int(file_info.get("size", -1))
+        except (TypeError, ValueError):
+            size = -1
+
+        if extension not in ALLOWED_ATTACHMENT_EXTENSIONS or not name or size <= 0:
+            return JsonResponse(
+                {"error": f"{name or 'File'} is not a supported upload."},
+                status=400,
+            )
+        if extension == "doc":
+            return JsonResponse(
+                {
+                    "error": (
+                        "Legacy .doc files cannot be analyzed. "
+                        "Save the document as .docx or PDF and try again."
+                    )
+                },
+                status=400,
+            )
+        if size > MAX_ATTACHMENT_BYTES:
+            return JsonResponse(
+                {"error": "Attachments must be 20 MB or smaller."},
+                status=400,
+            )
+        if extension == "pdf" and size > MAX_PDF_BYTES:
+            return JsonResponse(
+                {"error": "PDF file must be 10 MB or smaller."},
+                status=400,
+            )
+        if extension in {"png", "jpg", "jpeg", "gif", "webp"} and size > MAX_IMAGE_BYTES:
+            return JsonResponse(
+                {"error": "Image file must be 5 MB or smaller."},
+                status=400,
+            )
+
+        path = (
+            f"chat_attachments/pending/{request.user.pk}/"
+            f"{uuid.uuid4().hex}.{extension}"
+        )
+        try:
+            signed_upload = default_storage.create_signed_upload_url(path)
+        except OSError:
+            logging.getLogger(__name__).exception(
+                "Could not create a signed attachment upload URL"
+            )
+            return JsonResponse(
+                {"error": "File storage is temporarily unavailable. Please try again."},
+                status=503,
+            )
+
+        uploads.append({
+            "path": path,
+            "signed_url": signed_upload["signed_url"],
+            "name": name,
+        })
+
+    return JsonResponse({"uploads": uploads})
+
+
 # Send Message
 @never_cache
 @require_POST
@@ -579,6 +719,7 @@ def send_message(request):
 
     try:
         is_multipart = (request.content_type or "").startswith("multipart/form-data")
+        direct_paths = []
         if is_multipart:
             message = request.POST.get("message", "")
             raw_conv_id = request.POST.get("conversation_id")
@@ -594,7 +735,73 @@ def send_message(request):
             message = data.get("message", "")
             conversation_id = data.get("conversation_id")
             is_voice = bool(data.get("is_voice", False))
+            direct_uploads = data.get("attachments", [])
+            if not isinstance(direct_uploads, list) or len(direct_uploads) > 5:
+                return JsonResponse(
+                    {"error": "You can upload up to 5 files per message."},
+                    status=400,
+                )
             uploaded_files = []
+            for item in direct_uploads:
+                if not isinstance(item, dict):
+                    return JsonResponse(
+                        {"error": "Invalid attachment details."},
+                        status=400,
+                    )
+                path = item.get("path", "")
+                name = os.path.basename(
+                    str(item.get("name", "")).replace("\\", "/")
+                )[:255]
+                extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+                expected_path = (
+                    rf"chat_attachments/pending/{request.user.pk}/"
+                    rf"[0-9a-f]{{32}}\.{re.escape(extension)}"
+                )
+                if (
+                    not name
+                    or extension not in ALLOWED_ATTACHMENT_EXTENSIONS
+                    or not isinstance(path, str)
+                    or not re.fullmatch(expected_path, path)
+                ):
+                    return JsonResponse(
+                        {"error": "Invalid attachment. Please upload it again."},
+                        status=400,
+                    )
+                if (
+                    Message.objects.filter(attachment=path).exists()
+                    or MessageAttachment.objects.filter(attachment=path).exists()
+                ):
+                    return JsonResponse(
+                        {"error": "This attachment has already been sent."},
+                        status=400,
+                    )
+                try:
+                    with default_storage.open(path, "rb") as stored_file:
+                        raw = stored_file.read(MAX_ATTACHMENT_BYTES + 1)
+                except OSError:
+                    logging.getLogger(__name__).exception(
+                        "Could not read a signed attachment upload"
+                    )
+                    return JsonResponse(
+                        {"error": "An uploaded file could not be read. Please upload it again."},
+                        status=400,
+                    )
+                if len(raw) > MAX_ATTACHMENT_BYTES:
+                    return JsonResponse(
+                        {"error": "Attachments must be 20 MB or smaller."},
+                        status=400,
+                    )
+                direct_paths.append(path)
+                uploaded_files.append(
+                    SimpleUploadedFile(
+                        name,
+                        raw,
+                        content_type=(
+                            mimetypes.guess_type(name)[0]
+                            or "application/octet-stream"
+                        ),
+                    )
+                )
 
         if not isinstance(message, str):
             return JsonResponse({"error": "Invalid message."}, status=400)
@@ -681,11 +888,17 @@ def send_message(request):
             content=message,
             attachment_name=primary_attachment.name,
             attachment_type=primary_attachment.attachment_type,
-            attachment=first_uploaded if primary_attachment.attachment_type else None,
+            attachment=(
+                direct_paths[0]
+                if direct_paths and primary_attachment.attachment_type
+                else first_uploaded if primary_attachment.attachment_type else None
+            ),
             is_voice=is_voice,
         )
 
         for idx, (f, att) in enumerate(zip(uploaded_files, processed_attachments)):
+            if direct_paths and idx == 0:
+                continue
             if att.attachment_type:
                 f.seek(0)
                 MessageAttachment.objects.create(
@@ -699,34 +912,56 @@ def send_message(request):
             update_fields=["updated_at"]
         )
 
-        ai_prompt = message
-        if not ai_prompt and primary_attachment.attachment_type == "image":
-            ai_prompt = "Analyze this image and explain its content."
-        elif not ai_prompt and primary_attachment.attachment_type == "audio":
-            ai_prompt = "Analyze this audio and describe its content."
-        elif not ai_prompt and primary_attachment.attachment_type == "pdf":
-            ai_prompt = "Analyze the attached PDF(s) and explain their content."
-        elif not ai_prompt and primary_attachment.attachment_type == "document":
-            ai_prompt = "Analyze the attached document(s) and explain their content."
+        ai_prompt = (
+            _attachment_analysis_prompt(processed_attachments)
+            if not message and processed_attachments
+            else message
+        )
+        if message and processed_attachments:
+            ai_prompt = (
+                f"{message}\n\nAnalyze every attached file that is relevant to "
+                "this request. Base your answer on the files' actual contents, "
+                "and explain any important observations."
+            )
 
         text_sections = []
         image_urls = []
-        audio_payload = None
-        audio_fmt = None
+        audio_payloads = []
         for att in processed_attachments:
             if att.text_content:
-                label = "PDF" if att.attachment_type == "pdf" else "document"
+                extension = att.name.rsplit(".", 1)[-1].lower()
+                if att.attachment_type == "pdf":
+                    label = "PDF"
+                elif extension in ALLOWED_CODE_EXTENSIONS:
+                    label = "code file"
+                else:
+                    label = "document"
                 text_sections.append(
                     f"--- Attached {label} ({att.name}) Content ---\n{att.text_content}"
                 )
             if att.image_data_url:
                 image_urls.append(att.image_data_url)
-            if att.audio_data and audio_payload is None:
-                audio_payload = att.audio_data
-                audio_fmt = att.audio_format
+            if att.audio_data:
+                audio_payloads.append({
+                    "data": att.audio_data,
+                    "format": att.audio_format,
+                })
 
         if text_sections:
             ai_prompt = f"{ai_prompt}\n\n" + "\n\n".join(text_sections)
+        if len(processed_attachments) > 1:
+            ai_prompt += "\n\nAttached files: " + ", ".join(
+                attachment.name for attachment in processed_attachments
+            )
+
+        ai_response_options = {
+            "image_data_url": image_urls[0] if image_urls else None,
+            "image_data_urls": image_urls or None,
+            "audio_data": audio_payloads[0]["data"] if len(audio_payloads) == 1 else None,
+            "audio_format": audio_payloads[0]["format"] if len(audio_payloads) == 1 else None,
+            "audio_data_list": audio_payloads if len(audio_payloads) > 1 else None,
+            "attachment_present": bool(processed_attachments),
+        }
 
         # Stream AI Response
         def generate():
@@ -735,36 +970,51 @@ def send_message(request):
 
             try:
 
-                for chunk in get_ai_response(
-                    ai_prompt,
-                    history,
-                    image_data_url=image_urls[0] if image_urls else None,
-                    image_data_urls=image_urls or None,
-                    audio_data=audio_payload,
-                    audio_format=audio_fmt,
-                ):
+                for chunk in get_ai_response(ai_prompt, history, **ai_response_options):
 
                     full_response += chunk
 
                     yield chunk
 
+                empty_response = not full_response.strip()
+                if empty_response and processed_attachments:
+                    full_response = ""
+                    retry_prompt = (
+                        f"{ai_prompt}\n\nYour previous attempt returned no visible "
+                        "answer. Analyze the provided files again and return a "
+                        "detailed, grounded explanation of their actual contents."
+                    )
+                    for chunk in get_ai_response(
+                        retry_prompt,
+                        history,
+                        **ai_response_options,
+                    ):
+                        full_response += chunk
+                        yield chunk
+                    empty_response = not full_response.strip()
+
+                if empty_response:
+                    full_response = (
+                        "I couldn't generate an explanation from the attached files "
+                        "after retrying. Please try again."
+                        if processed_attachments
+                        else "The AI returned an empty response. Please try again."
+                    )
+
                 # Save AI Response
-                if full_response.strip():
+                Message.objects.create(
+                    conversation=conversation,
+                    role="assistant",
+                    content=full_response,
+                    is_voice=is_voice,
+                )
 
-                    Message.objects.create(
-                        conversation=conversation,
-                        role="assistant",
-                        content=full_response,
-                        is_voice=is_voice,
-                    )
+                conversation.save(
+                    update_fields=["updated_at"]
+                )
 
-                    conversation.save(
-                        update_fields=["updated_at"]
-                    )
-
-                else:
-
-                    yield "No response received."
+                if empty_response:
+                    yield full_response
 
             except AIServiceError as exc:
                 logging.getLogger(__name__).exception(
@@ -836,6 +1086,27 @@ def load_conversation(request, conversation_id):
         )
         attachments_payload = []
         extra_attachments = list(message.attachments.all())
+        if message.attachment_type:
+            attachments_payload.append({
+                "id": message.id,
+                "attachment_name": message.attachment_name,
+                "attachment_type": message.attachment_type,
+                "attachment_available": attachment_available,
+                "attachment_size": attachment_size,
+                "attachment_url": attachment_url,
+                "attachment_preview_url": (
+                    reverse("message_attachment_preview", args=[message.id])
+                    if attachment_available and message.attachment_type == "document"
+                    else ""
+                ),
+            })
+        if (
+            extra_attachments
+            and message.attachment_type
+            and extra_attachments[0].attachment_name == message.attachment_name
+            and extra_attachments[0].attachment_type == message.attachment_type
+        ):
+            extra_attachments.pop(0)
         if extra_attachments:
             for item in extra_attachments:
                 item_avail, item_size = _attachment_details(item)
@@ -857,21 +1128,6 @@ def load_conversation(request, conversation_id):
                         else ""
                     ),
                 })
-        elif message.attachment_type:
-            attachments_payload.append({
-                "id": message.id,
-                "attachment_name": message.attachment_name,
-                "attachment_type": message.attachment_type,
-                "attachment_available": attachment_available,
-                "attachment_size": attachment_size,
-                "attachment_url": attachment_url,
-                "attachment_preview_url": (
-                    reverse("message_attachment_preview", args=[message.id])
-                    if attachment_available and message.attachment_type == "document"
-                    else ""
-                ),
-            })
-
         chat_messages.append({
             "id": message.id,
             "role": message.role,
@@ -1026,6 +1282,12 @@ def _preview_attachment_record(record):
                     for element in root.iter(text_tag)
                     if element.text
                 )[:128 * 1024]
+            elif extension in ALLOWED_TEXT_EXTENSIONS:
+                content = attachment.read(128 * 1024 + 1)
+                truncated = len(content) > 128 * 1024
+                preview = content[:128 * 1024].decode("utf-8-sig", errors="replace")
+                if truncated:
+                    preview += "\n\nPreview truncated."
             else:
                 return JsonResponse(
                     {"error": "Preview is not available for this document type."},
@@ -1701,7 +1963,8 @@ def admin_conversation_detail(request, conversation_id):
         extension = message.attachment_name.rsplit(".", 1)[-1].lower()
         message.attachment_preview_url = (
             reverse("message_attachment_preview", args=[message.id])
-            if message.attachment_available and extension in {"txt", "csv", "docx"}
+            if message.attachment_available
+            and (extension in ALLOWED_TEXT_EXTENSIONS or extension == "docx")
             else ""
         )
     selected_user = conversation.user

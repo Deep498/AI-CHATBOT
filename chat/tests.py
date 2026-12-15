@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import mail
+from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
@@ -738,10 +739,10 @@ class AttachmentAIRequestTests(TestCase):
         )
 
         self.assertEqual(body, "AI response")
-        self.assertEqual(
-            ai_call.call_args.args[0],
-            "Analyze this image and explain its content.",
+        self.assertTrue(
+            ai_call.call_args.args[0].startswith("Analyze every attached file")
         )
+        self.assertIn("sample.png", ai_call.call_args.args[0])
         self.assertTrue(
             ai_call.call_args.kwargs["image_data_url"].startswith("data:image/png;base64,")
         )
@@ -768,7 +769,8 @@ class AttachmentAIRequestTests(TestCase):
         )
 
         self.assertEqual(body, "AI response")
-        self.assertEqual(ai_call.call_args.args[0], "What is shown here?")
+        self.assertTrue(ai_call.call_args.args[0].startswith("What is shown here?"))
+        self.assertIn("Analyze every attached file", ai_call.call_args.args[0])
         self.assertIsNotNone(ai_call.call_args.kwargs["image_data_url"])
         self.assertEqual(Message.objects.get(role="user").content, "What is shown here?")
 
@@ -785,7 +787,8 @@ class AttachmentAIRequestTests(TestCase):
             )
 
         self.assertEqual(body, "AI response")
-        self.assertIn("Analyze the attached PDF", ai_call.call_args.args[0])
+        self.assertIn("Analyze every attached file", ai_call.call_args.args[0])
+        self.assertIn("offer.pdf", ai_call.call_args.args[0])
         self.assertIn("Offer letter body", ai_call.call_args.args[0])
         self.assertEqual(
             Message.objects.get(id=response["X-User-Message-ID"]).content,
@@ -802,7 +805,7 @@ class AttachmentAIRequestTests(TestCase):
         )
 
         self.assertEqual(body, "AI response")
-        self.assertIn("Analyze the attached document", ai_call.call_args.args[0])
+        self.assertIn("Analyze every attached file", ai_call.call_args.args[0])
         self.assertIn("Document details", ai_call.call_args.args[0])
         self.assertEqual(
             Message.objects.get(id=response["X-User-Message-ID"]).content,
@@ -832,6 +835,87 @@ class AttachmentAIRequestTests(TestCase):
         self.assertEqual(body, "AI response")
         self.assertIn("Interview details", ai_call.call_args.args[0])
 
+    def test_code_file_is_analyzed_and_remains_previewable(self):
+        source = b"def answer():\n    return 42\n"
+        response, body, ai_call = self.send_file(
+            SimpleUploadedFile(
+                "example.py",
+                source,
+                content_type="text/x-python",
+            )
+        )
+
+        self.assertEqual(body, "AI response")
+        self.assertIn("Analyze every attached file", ai_call.call_args.args[0])
+        self.assertIn(source.decode(), ai_call.call_args.args[0])
+        user_message = Message.objects.get(id=response["X-User-Message-ID"])
+        self.assertEqual(user_message.attachment_name, "example.py")
+        self.assertEqual(user_message.attachment_type, "document")
+        history = self.client.get(
+            reverse(
+                "load_conversation",
+                kwargs={"conversation_id": user_message.conversation_id},
+            )
+        ).json()
+        attachment = history["messages"][0]["attachments"][0]
+        self.assertEqual(attachment["attachment_name"], "example.py")
+        self.assertTrue(attachment["attachment_preview_url"])
+        preview = self.client.get(attachment["attachment_preview_url"])
+        self.assertEqual(preview.status_code, 200)
+        self.assertIn("return 42", preview.json()["text"])
+
+    def test_attachment_only_empty_ai_response_is_not_shown_as_no_response(self):
+        with patch("chat.views.get_ai_response", return_value=iter([])) as ai_call:
+            response = self.client.post(
+                reverse("send_message"),
+                {
+                    "message": "",
+                    "attachment": SimpleUploadedFile(
+                        "sample.png",
+                        b"\x89PNG\r\n\x1a\nimage",
+                        content_type="image/png",
+                    ),
+                },
+            )
+            body = b"".join(response.streaming_content).decode("utf-8")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ai_call.call_count, 2)
+        self.assertIn("Analyze every attached file", ai_call.call_args.args[0])
+        self.assertIn("couldn't generate an explanation", body)
+        self.assertNotIn("No response received.", body)
+
+    def test_attachment_analysis_retries_when_first_stream_is_empty(self):
+        with patch(
+            "chat.views.get_ai_response",
+            side_effect=[iter([]), iter(["The image contains a red car."])],
+        ) as ai_call:
+            response = self.client.post(
+                reverse("send_message"),
+                {
+                    "message": "",
+                    "attachment": SimpleUploadedFile(
+                        "sample.png",
+                        b"\x89PNG\r\n\x1a\nimage",
+                        content_type="image/png",
+                    ),
+                },
+            )
+            body = b"".join(response.streaming_content).decode("utf-8")
+
+        self.assertEqual(body, "The image contains a red car.")
+        self.assertEqual(ai_call.call_count, 2)
+        self.assertIn("no visible answer", ai_call.call_args.args[0])
+        user_message = Message.objects.get(role="user")
+        self.assertEqual(user_message.content, "")
+        self.assertEqual(
+            Message.objects.filter(
+                role="assistant",
+                conversation=user_message.conversation,
+            ).get().content,
+            "The image contains a red car.",
+        )
+
     def test_audio_only_sends_audio_bytes_and_internal_prompt(self):
         audio_bytes = b"RIFF1234WAVEabcd"
         _, body, ai_call = self.send_file(
@@ -843,10 +927,8 @@ class AttachmentAIRequestTests(TestCase):
         )
 
         self.assertEqual(body, "AI response")
-        self.assertEqual(
-            ai_call.call_args.args[0],
-            "Analyze this audio and describe its content.",
-        )
+        self.assertIn("Analyze every attached file", ai_call.call_args.args[0])
+        self.assertIn("voice.wav", ai_call.call_args.args[0])
         self.assertEqual(ai_call.call_args.kwargs["audio_data"], audio_bytes)
         self.assertEqual(ai_call.call_args.kwargs["audio_format"], "wav")
 
@@ -908,6 +990,48 @@ class AIServiceRequestTests(TestCase):
                 },
             ],
         )
+
+    def test_text_only_attachments_keep_string_content(self):
+        with patch.dict(
+            "os.environ",
+            {
+                "OPENROUTER_API_KEY": "test-key",
+                "OPENROUTER_MODEL": "text-only-model",
+            },
+        ), patch("chat.ai_service.OpenAI", return_value=self.client_mock):
+            list(get_ai_response(
+                "Analyze this document.",
+                attachment_present=True,
+            ))
+
+        request = self.client_mock.chat.completions.create.call_args.kwargs
+        self.assertEqual(request["model"], "text-only-model")
+        self.assertEqual(
+            request["messages"][-1]["content"],
+            "Analyze this document.",
+        )
+
+    def test_stream_extracts_text_from_list_content_parts(self):
+        chunk = Mock()
+        chunk.choices = [
+            Mock(
+                delta=Mock(
+                    content=[
+                        {"type": "text", "text": "A table"},
+                        Mock(text=" was returned."),
+                    ]
+                )
+            )
+        ]
+        self.response_stream.__iter__.return_value = iter([chunk])
+
+        with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}), patch(
+            "chat.ai_service.OpenAI",
+            return_value=self.client_mock,
+        ):
+            result = list(get_ai_response("Summarize this."))
+
+        self.assertEqual(result, ["A table", " was returned."])
         self.response_stream.close.assert_called_once()
 
     def test_audio_is_base64_encoded_and_uses_audio_model(self):
@@ -933,6 +1057,39 @@ class AIServiceRequestTests(TestCase):
                 "type": "input_audio",
                 "input_audio": {"data": "AAE=", "format": "wav"},
             },
+        )
+
+    def test_multiple_audio_files_are_sent_to_the_audio_model(self):
+        with patch.dict(
+            "os.environ",
+            {
+                "OPENROUTER_API_KEY": "test-key",
+                "OPENROUTER_MODEL": "text-only-model",
+                "OPENROUTER_AUDIO_MODEL": "audio-model",
+            },
+        ), patch("chat.ai_service.OpenAI", return_value=self.client_mock):
+            list(get_ai_response(
+                "Analyze these recordings.",
+                audio_data_list=[
+                    {"data": b"\x00\x01", "format": "wav"},
+                    {"data": b"\x02\x03", "format": "mp3"},
+                ],
+            ))
+
+        request = self.client_mock.chat.completions.create.call_args.kwargs
+        self.assertEqual(request["model"], "audio-model")
+        self.assertEqual(
+            request["messages"][-1]["content"][-2:],
+            [
+                {
+                    "type": "input_audio",
+                    "input_audio": {"data": "AAE=", "format": "wav"},
+                },
+                {
+                    "type": "input_audio",
+                    "input_audio": {"data": "AgM=", "format": "mp3"},
+                },
+            ],
         )
 
 
@@ -969,6 +1126,24 @@ class MultiAttachmentTests(TestCase):
         session = self.client.session
         session["server_session_id"] = settings.SERVER_SESSION_ID
         session.save()
+        self.media_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.media_directory.cleanup)
+        media_settings = override_settings(MEDIA_ROOT=self.media_directory.name)
+        media_settings.enable()
+        self.addCleanup(media_settings.disable)
+
+    def test_attachment_previews_render_inside_the_composer_above_input_controls(self):
+        response = self.client.get(reverse("dashboard"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        composer_index = html.index('<div class="chat-input">')
+        preview_index = html.index('id="attachment-preview"')
+        controls_index = html.index('class="chat-input-controls"')
+
+        self.assertLess(composer_index, preview_index)
+        self.assertLess(preview_index, controls_index)
+        self.assertContains(response, 'id="file-input"', html=False)
+        self.assertContains(response, "multiple", html=False)
 
     def test_send_multiple_attachments_in_single_message(self):
         img1 = SimpleUploadedFile(
@@ -981,24 +1156,164 @@ class MultiAttachmentTests(TestCase):
             b"Quarterly metrics look strong.",
             content_type="text/plain",
         )
+        pdf1 = SimpleUploadedFile(
+            "report.pdf",
+            b"%PDF-1.4 test document",
+            content_type="application/pdf",
+        )
+        audio1 = SimpleUploadedFile(
+            "voice.wav",
+            b"RIFF1234WAVEaudio",
+            content_type="audio/wav",
+        )
+        pdf_page = Mock()
+        pdf_page.extract_text.return_value = "PDF report content."
 
-        with patch("chat.views.get_ai_response", return_value=iter(["Both reviewed."])) as ai_call:
+        with patch(
+            "chat.views.PdfReader",
+            return_value=Mock(pages=[pdf_page]),
+        ), patch("chat.views.get_ai_response", return_value=iter(["All reviewed."])) as ai_call:
             response = self.client.post(
                 reverse("send_message"),
                 {
                     "message": "Review these files",
-                    "attachments": [img1, doc1],
+                    "attachments": [img1, doc1, pdf1, audio1],
                 },
             )
             body = b"".join(response.streaming_content).decode("utf-8")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(body, "Both reviewed.")
+        self.assertEqual(body, "All reviewed.")
         self.assertEqual(len(ai_call.call_args.kwargs["image_data_urls"]), 1)
+        self.assertIn("Analyze every attached file", ai_call.call_args.args[0])
         self.assertIn("Quarterly metrics look strong.", ai_call.call_args.args[0])
+        self.assertIn("PDF report content.", ai_call.call_args.args[0])
+        self.assertEqual(ai_call.call_args.kwargs["audio_data"], b"RIFF1234WAVEaudio")
 
         conv_id = int(response["X-Conversation-ID"])
         conv_res = self.client.get(reverse("load_conversation", args=[conv_id]))
         self.assertEqual(conv_res.status_code, 200)
         payload = conv_res.json()
-        self.assertEqual(len(payload["messages"][0]["attachments"]), 2)
+        attachments = payload["messages"][0]["attachments"]
+        self.assertEqual(
+            [attachment["attachment_name"] for attachment in attachments],
+            ["photo1.png", "notes.txt", "report.pdf", "voice.wav"],
+        )
+        self.assertTrue(all(attachment["attachment_available"] for attachment in attachments))
+        self.assertEqual(
+            attachments[0]["attachment_url"],
+            reverse("message_attachment", args=[payload["messages"][0]["id"]]),
+        )
+        self.assertEqual(
+            attachments[1]["attachment_url"],
+            reverse(
+                "message_attachment_item",
+                args=[attachments[1]["id"]],
+            ),
+        )
+        for attachment, expected_content in zip(
+            attachments,
+            [
+                b"\x89PNG\r\n\x1a\nimage1",
+                b"Quarterly metrics look strong.",
+                b"%PDF-1.4 test document",
+                b"RIFF1234WAVEaudio",
+            ],
+        ):
+            opened = self.client.get(attachment["attachment_url"])
+            self.assertEqual(opened.status_code, 200)
+            self.assertEqual(b"".join(opened.streaming_content), expected_content)
+        self.assertTrue(attachments[1]["attachment_preview_url"])
+
+    def test_vercel_signed_upload_is_scoped_to_the_authenticated_user(self):
+        with patch(
+            "chat.views.default_storage.create_signed_upload_url",
+            return_value={
+                "signed_url": "https://storage.example/upload?token=temporary"
+            },
+            create=True,
+        ) as create_signed_url:
+            response = self.client.post(
+                reverse("create_attachment_upload_urls"),
+                '{"files":[{"name":"notes.txt","size":12}]}',
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        upload = response.json()["uploads"][0]
+        self.assertRegex(
+            upload["path"],
+            rf"^chat_attachments/pending/{self.user.pk}/[0-9a-f]{{32}}\.txt$",
+        )
+        self.assertEqual(
+            upload["signed_url"],
+            "https://storage.example/upload?token=temporary",
+        )
+        create_signed_url.assert_called_once_with(upload["path"])
+
+    def test_vercel_signed_upload_accepts_code_files(self):
+        with patch(
+            "chat.views.default_storage.create_signed_upload_url",
+            return_value={"signed_url": "https://storage.example/upload?token=code"},
+            create=True,
+        ):
+            response = self.client.post(
+                reverse("create_attachment_upload_urls"),
+                '{"files":[{"name":"main.py","size":20}]}',
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["uploads"][0]["path"].endswith(".py"))
+
+    def test_signed_uploads_are_analyzed_without_sending_file_bytes_to_vercel(self):
+        path = f"chat_attachments/pending/{self.user.pk}/{'a' * 32}.txt"
+        with patch(
+            "chat.views.default_storage.open",
+            return_value=ContentFile(b"Signed upload document text"),
+        ), patch(
+            "chat.views.get_ai_response",
+            return_value=iter(["Analyzed."]),
+        ) as ai_call:
+            response = self.client.post(
+                reverse("send_message"),
+                {
+                    "message": "",
+                    "attachments": [{"path": path, "name": "notes.txt"}],
+                },
+                content_type="application/json",
+            )
+            body = b"".join(response.streaming_content).decode("utf-8")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body, "Analyzed.")
+        self.assertIn("Signed upload document text", ai_call.call_args.args[0])
+        user_message = Message.objects.get(id=response["X-User-Message-ID"])
+        self.assertEqual(user_message.attachment.name, path)
+
+    def test_multiple_audio_attachments_are_analyzed_together(self):
+        first_audio = SimpleUploadedFile(
+            "first.wav",
+            b"RIFF1234WAVEfirst",
+            content_type="audio/wav",
+        )
+        second_audio = SimpleUploadedFile(
+            "second.wav",
+            b"RIFF1234WAVEsecond",
+            content_type="audio/wav",
+        )
+
+        with patch("chat.views.get_ai_response", return_value=iter(["Reviewed."])) as ai_call:
+            response = self.client.post(
+                reverse("send_message"),
+                {"message": "", "attachments": [first_audio, second_audio]},
+            )
+            body = b"".join(response.streaming_content).decode("utf-8")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body, "Reviewed.")
+        self.assertEqual(
+            [audio["data"] for audio in ai_call.call_args.kwargs["audio_data_list"]],
+            [b"RIFF1234WAVEfirst", b"RIFF1234WAVEsecond"],
+        )
+        self.assertIn("Analyze every attached file", ai_call.call_args.args[0])

@@ -33,6 +33,23 @@ def _request_error(exc, model, has_attachment):
     return AIServiceError(message, model, status_code)
 
 
+def _text_content(content):
+    if isinstance(content, str):
+        if content:
+            yield content
+        return
+
+    if isinstance(content, list):
+        for part in content:
+            text = (
+                part.get("text")
+                if isinstance(part, dict)
+                else getattr(part, "text", None)
+            )
+            if text:
+                yield text
+
+
 def get_ai_response(
     user_message,
     history=None,
@@ -40,13 +57,19 @@ def get_ai_response(
     image_data_urls=None,
     audio_data=None,
     audio_format=None,
+    audio_data_list=None,
+    attachment_present=False,
 ):
     all_images = list(image_data_urls or [])
     if image_data_url and image_data_url not in all_images:
         all_images.insert(0, image_data_url)
 
-    has_attachment = bool(all_images or audio_data)
+    all_audio = list(audio_data_list or [])
     if audio_data:
+        all_audio.insert(0, {"data": audio_data, "format": audio_format})
+
+    has_attachment = bool(all_images or all_audio or attachment_present)
+    if all_audio:
         model = os.getenv(
             "OPENROUTER_AUDIO_MODEL",
             "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
@@ -93,30 +116,32 @@ def get_ai_response(
             "type": "image_url",
             "image_url": {"url": img_url},
         })
-    if audio_data:
+    for audio in all_audio:
         user_content.append({
             "type": "input_audio",
             "input_audio": {
-                "data": base64.b64encode(audio_data).decode("ascii"),
-                "format": audio_format,
+                "data": base64.b64encode(audio["data"]).decode("ascii"),
+                "format": audio["format"],
             },
         })
 
-    messages.append({"role": "user", "content": user_content if has_attachment else user_message})
+    messages.append({
+        "role": "user",
+        "content": user_content if all_images or all_audio else user_message,
+    })
 
     response = None
     try:
         response = client.chat.completions.create(
             model=model,
             messages=messages,
-            max_tokens=2048,
+            max_tokens=3072,
             stream=True,
         )
         for chunk in response:
             if chunk.choices:
                 content = chunk.choices[0].delta.content
-                if content:
-                    yield content
+                yield from _text_content(content)
     except APIStatusError as exc:
         raise _request_error(exc, model, has_attachment) from exc
     except APIConnectionError as exc:
