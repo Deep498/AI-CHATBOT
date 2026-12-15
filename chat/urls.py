@@ -42,6 +42,18 @@ urlpatterns = [
     ),
 
     path(
+        "api/attachment-item/<int:attachment_id>/",
+        views.message_attachment_item,
+        name="message_attachment_item",
+    ),
+
+    path(
+        "api/attachment-item/<int:attachment_id>/preview/",
+        views.message_attachment_item_preview,
+        name="message_attachment_item_preview",
+    ),
+
+    path(
         "api/conversation/<int:conversation_id>/rename/",
         views.rename_conversation,
         name="rename_conversation"

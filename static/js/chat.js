@@ -17,10 +17,55 @@ const stopButton = document.getElementById("stop-button");
 let currentConversationId = null;
 let isLoading = false;
 let usedVoiceInput = false;
-let selectedFile = null;
+let selectedFiles = [];
 let recognition = null;
 let isListening = false;
 let currentAbortController = null;
+const MAX_FILES_PER_MESSAGE = 5;
+
+function renderAttachmentPreview() {
+    if (!attachmentPreview) return;
+    attachmentPreview.replaceChildren();
+    if (!selectedFiles.length) {
+        attachmentPreview.hidden = true;
+        return;
+    }
+    selectedFiles.forEach((file, index) => {
+        const chip = document.createElement("span");
+        chip.className = "attachment-chip";
+
+        const label = document.createElement("span");
+        label.textContent = `📎 ${file.name || "pasted-file"}`;
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "attachment-chip-remove";
+        removeBtn.setAttribute("aria-label", `Remove ${file.name || "file"}`);
+        removeBtn.textContent = "×";
+        removeBtn.addEventListener("click", () => {
+            selectedFiles.splice(index, 1);
+            if (fileInput && !selectedFiles.length) fileInput.value = "";
+            renderAttachmentPreview();
+        });
+
+        chip.appendChild(label);
+        chip.appendChild(removeBtn);
+        attachmentPreview.appendChild(chip);
+    });
+    attachmentPreview.hidden = false;
+}
+
+function addSelectedFiles(fileList) {
+    if (!fileList || !fileList.length) return;
+    for (const file of fileList) {
+        if (selectedFiles.length >= MAX_FILES_PER_MESSAGE) {
+            alert(`You can attach up to ${MAX_FILES_PER_MESSAGE} files per message.`);
+            break;
+        }
+        selectedFiles.push(file);
+    }
+    renderAttachmentPreview();
+}
 
 function speakText(text) {
     if (!("speechSynthesis" in window) || !text) return;
@@ -57,47 +102,41 @@ if (attachButton && fileInput) {
     attachButton.addEventListener("click", () => fileInput.click());
 
     fileInput.addEventListener("change", () => {
-        const file = fileInput.files[0];
-        if (!file) return;
-        selectedFile = file;
-        attachmentNameEl.textContent = `📎 ${file.name}`;
-        attachmentPreview.hidden = false;
-    });
-}
-
-if (removeAttachmentBtn) {
-    removeAttachmentBtn.addEventListener("click", () => {
-        selectedFile = null;
-        if (fileInput) fileInput.value = "";
-        attachmentPreview.hidden = true;
-        attachmentNameEl.textContent = "";
+        if (fileInput.files && fileInput.files.length) {
+            addSelectedFiles(fileInput.files);
+            fileInput.value = "";
+        }
     });
 }
 
 if (messageInput) {
+    messageInput.addEventListener("input", () => {
+        if (!messageInput.value.trim()) {
+            usedVoiceInput = false;
+        }
+    });
+
     messageInput.addEventListener("paste", (event) => {
         const clipboardData = event.clipboardData || window.clipboardData;
         if (!clipboardData) return;
 
-        let pastedFile = null;
+        const pastedFiles = [];
         if (clipboardData.files && clipboardData.files.length > 0) {
-            pastedFile = clipboardData.files[0];
+            for (const f of clipboardData.files) {
+                pastedFiles.push(f);
+            }
         } else if (clipboardData.items) {
             for (const item of clipboardData.items) {
                 if (item.kind === "file") {
-                    pastedFile = item.getAsFile();
-                    break;
+                    const f = item.getAsFile();
+                    if (f) pastedFiles.push(f);
                 }
             }
         }
 
-        if (pastedFile) {
+        if (pastedFiles.length) {
             event.preventDefault();
-            selectedFile = pastedFile;
-            if (attachmentNameEl && attachmentPreview) {
-                attachmentNameEl.textContent = `📎 ${pastedFile.name || "pasted-file"}`;
-                attachmentPreview.hidden = false;
-            }
+            addSelectedFiles(pastedFiles);
         }
     });
 }
@@ -119,22 +158,38 @@ if (micButton) {
 
     if (SpeechRecognition) {
         recognition = new SpeechRecognition();
-        recognition.lang = "en-US";
-        recognition.interimResults = false;
+        recognition.lang = "";
+        recognition.continuous = true;
+        recognition.interimResults = true;
         recognition.maxAlternatives = 1;
+
+        let baseInputText = "";
+        let finalTranscript = "";
 
         recognition.onstart = () => {
             isListening = true;
+            baseInputText = messageInput.value.trim();
+            finalTranscript = "";
             micButton.classList.add("listening");
             micButton.title = "Listening... Click to stop";
         };
 
         recognition.onresult = (event) => {
-            const transcript = event.results[0][0].transcript.trim();
-            if (transcript) {
-                messageInput.value = transcript;
+            let interim = "";
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+                const piece = event.results[i][0].transcript;
+                if (event.results[i].isFinal) {
+                    finalTranscript += piece + " ";
+                } else {
+                    interim += piece;
+                }
+            }
+            const spoken = (finalTranscript + interim).trim();
+            if (spoken) {
+                messageInput.value = baseInputText
+                    ? `${baseInputText} ${spoken}`
+                    : spoken;
                 usedVoiceInput = true;
-                chatForm.requestSubmit();
             }
         };
 
@@ -147,6 +202,9 @@ if (micButton) {
             isListening = false;
             micButton.classList.remove("listening");
             micButton.title = "Ask with Microphone";
+            if (messageInput.value.trim()) {
+                messageInput.focus();
+            }
         };
 
         micButton.addEventListener("click", () => {
@@ -154,7 +212,6 @@ if (micButton) {
             if (isListening) {
                 recognition.stop();
             } else {
-                usedVoiceInput = false;
                 recognition.start();
             }
         });
@@ -443,17 +500,41 @@ async function loadConversation(id, url) {
 
         data.messages.forEach(message => {
 
-            addMessage(message.role, message.content, {
+            const msgAttachments = Array.isArray(message.attachments) && message.attachments.length
+                ? message.attachments
+                : (message.attachment_name ? [{
+                    attachment_url: message.attachment_url,
+                    attachment_name: message.attachment_name,
+                    attachment_type: message.attachment_type,
+                    attachment_size: message.attachment_size,
+                    attachment_preview_url: message.attachment_preview_url,
+                    attachment_available: message.attachment_available,
+                }] : []);
+
+            const contentEl = addMessage(message.role, message.content, {
                 createdAt: message.created_at,
-                attachment: message.attachment_name ? {
-                    url: message.attachment_url,
-                    name: message.attachment_name,
-                    type: message.attachment_type,
-                    size: message.attachment_size,
-                    previewUrl: message.attachment_preview_url,
-                    available: message.attachment_available
+                attachment: msgAttachments.length === 1 ? {
+                    url: msgAttachments[0].attachment_url,
+                    name: msgAttachments[0].attachment_name,
+                    type: msgAttachments[0].attachment_type,
+                    size: msgAttachments[0].attachment_size,
+                    previewUrl: msgAttachments[0].attachment_preview_url,
+                    available: msgAttachments[0].attachment_available
                 } : null
             });
+
+            if (msgAttachments.length > 1) {
+                msgAttachments.forEach(att => {
+                    addAttachment(contentEl.parentElement, {
+                        url: att.attachment_url,
+                        name: att.attachment_name,
+                        type: att.attachment_type,
+                        size: att.attachment_size,
+                        previewUrl: att.attachment_preview_url,
+                        available: att.attachment_available,
+                    });
+                });
+            }
 
         });
 
@@ -493,18 +574,18 @@ chatForm.addEventListener("submit", async function (event) {
     event.preventDefault();
 
     const message = messageInput.value.trim();
-    const fileToSend = selectedFile;
+    const filesToSend = selectedFiles.slice();
     const isVoiceRequest = usedVoiceInput;
     usedVoiceInput = false;
 
-    if ((!message && !fileToSend) || isLoading) return;
+    if ((!message && !filesToSend.length) || isLoading) return;
 
     setLoading(true);
 
     welcome.style.display = "none";
 
     const userContent = addMessage("user", message);
-    if (fileToSend) {
+    filesToSend.forEach(fileToSend => {
         const objectUrl = URL.createObjectURL(fileToSend);
         addAttachment(userContent.parentElement, {
             url: objectUrl,
@@ -516,12 +597,12 @@ chatForm.addEventListener("submit", async function (event) {
                 fileToSend.type.startsWith("audio/") ? "audio" :
                     fileToSend.name.toLowerCase().endsWith(".pdf") ? "pdf" : "document"
         });
-    }
+    });
 
     messageInput.value = "";
-    selectedFile = null;
+    selectedFiles = [];
     if (fileInput) fileInput.value = "";
-    if (attachmentPreview) attachmentPreview.hidden = true;
+    renderAttachmentPreview();
 
     const aiContent = addMessage(
         "assistant",
@@ -540,14 +621,14 @@ chatForm.addEventListener("submit", async function (event) {
         ).value;
 
         let fetchOptions;
-        if (fileToSend) {
+        if (filesToSend.length) {
             const formData = new FormData();
             formData.append("message", message);
             if (currentConversationId) {
                 formData.append("conversation_id", String(currentConversationId));
             }
             formData.append("is_voice", isVoiceRequest ? "true" : "false");
-            formData.append("attachment", fileToSend);
+            filesToSend.forEach(f => formData.append("attachments", f));
 
             fetchOptions = {
                 method: "POST",

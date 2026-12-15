@@ -37,16 +37,21 @@ def get_ai_response(
     user_message,
     history=None,
     image_data_url=None,
+    image_data_urls=None,
     audio_data=None,
     audio_format=None,
 ):
-    has_attachment = bool(image_data_url or audio_data)
+    all_images = list(image_data_urls or [])
+    if image_data_url and image_data_url not in all_images:
+        all_images.insert(0, image_data_url)
+
+    has_attachment = bool(all_images or audio_data)
     if audio_data:
         model = os.getenv(
             "OPENROUTER_AUDIO_MODEL",
             "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         )
-    elif image_data_url:
+    elif all_images:
         model = os.getenv(
             "OPENROUTER_VISION_MODEL",
             "nvidia/nemotron-3.5-super-vl:free",
@@ -83,10 +88,10 @@ def get_ai_response(
         messages.extend(history)
 
     user_content = [{"type": "text", "text": user_message}]
-    if image_data_url:
+    for img_url in all_images:
         user_content.append({
             "type": "image_url",
-            "image_url": {"url": image_data_url},
+            "image_url": {"url": img_url},
         })
     if audio_data:
         user_content.append({

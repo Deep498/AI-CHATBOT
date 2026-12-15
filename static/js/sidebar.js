@@ -35,7 +35,7 @@ function configureSidebar(toggleId, sidebarId, layoutSelector, mobileQuery) {
             toggle.focus();
         } else if (
             media.matches &&
-            event.target.closest("a") &&
+            (event.target.closest("a") || event.target.closest(".history-item")) &&
             sidebar.contains(event.target)
         ) {
             setOpen(false);

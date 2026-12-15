@@ -954,3 +954,51 @@ class CsrfRecoveryTests(TestCase):
         self.assertContains(response, reverse("forgot_password"))
         self.assertContains(response, 'id="forgot-password-form"', html=False)
         self.assertContains(response, "csrfmiddlewaretoken")
+
+
+@override_settings(STORAGES=TEST_STORAGES)
+class MultiAttachmentTests(TestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="multi_user",
+            email="multi@example.com",
+            password="Password123!",
+        )
+        self.client.force_login(self.user)
+        session = self.client.session
+        session["server_session_id"] = settings.SERVER_SESSION_ID
+        session.save()
+
+    def test_send_multiple_attachments_in_single_message(self):
+        img1 = SimpleUploadedFile(
+            "photo1.png",
+            b"\x89PNG\r\n\x1a\nimage1",
+            content_type="image/png",
+        )
+        doc1 = SimpleUploadedFile(
+            "notes.txt",
+            b"Quarterly metrics look strong.",
+            content_type="text/plain",
+        )
+
+        with patch("chat.views.get_ai_response", return_value=iter(["Both reviewed."])) as ai_call:
+            response = self.client.post(
+                reverse("send_message"),
+                {
+                    "message": "Review these files",
+                    "attachments": [img1, doc1],
+                },
+            )
+            body = b"".join(response.streaming_content).decode("utf-8")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body, "Both reviewed.")
+        self.assertEqual(len(ai_call.call_args.kwargs["image_data_urls"]), 1)
+        self.assertIn("Quarterly metrics look strong.", ai_call.call_args.args[0])
+
+        conv_id = int(response["X-Conversation-ID"])
+        conv_res = self.client.get(reverse("load_conversation", args=[conv_id]))
+        self.assertEqual(conv_res.status_code, 200)
+        payload = conv_res.json()
+        self.assertEqual(len(payload["messages"][0]["attachments"]), 2)

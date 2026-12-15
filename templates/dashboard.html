@@ -141,15 +141,13 @@
 
                 {% csrf_token %}
 
-                <div id="attachment-preview" class="attachment-preview" hidden>
-                    <span id="attachment-name"></span>
-                    <button type="button" id="remove-attachment" aria-label="Remove attachment">&times;</button>
-                </div>
+                <div id="attachment-preview" class="attachment-preview" hidden></div>
 
                 <div class="chat-input">
 
                     <input type="file"
                            id="file-input"
+                           multiple
                            accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.doc,.docx,.txt,.csv,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/webm"
                            hidden>
 

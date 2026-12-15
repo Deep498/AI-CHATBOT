@@ -38,7 +38,7 @@ from .forms import (
     RegisterForm,
     StatusAwareAuthenticationForm,
 )
-from .models import AccountLifecycle, Conversation, Message, PasswordResetOTP
+from .models import AccountLifecycle, Conversation, Message, MessageAttachment, PasswordResetOTP
 from .ai_service import AIServiceError, get_ai_response
 
 
@@ -584,7 +584,9 @@ def send_message(request):
             raw_conv_id = request.POST.get("conversation_id")
             conversation_id = int(raw_conv_id) if raw_conv_id and raw_conv_id.isdigit() else None
             is_voice = request.POST.get("is_voice", "").lower() == "true"
-            uploaded_file = request.FILES.get("attachment")
+            uploaded_files = request.FILES.getlist("attachments")
+            if not uploaded_files and "attachment" in request.FILES:
+                uploaded_files = [request.FILES["attachment"]]
         else:
             data = json.loads(request.body)
             if not isinstance(data, dict):
@@ -592,28 +594,39 @@ def send_message(request):
             message = data.get("message", "")
             conversation_id = data.get("conversation_id")
             is_voice = bool(data.get("is_voice", False))
-            uploaded_file = None
+            uploaded_files = []
 
         if not isinstance(message, str):
             return JsonResponse({"error": "Invalid message."}, status=400)
 
         message = message.strip()
 
+        if len(uploaded_files) > 5:
+            return JsonResponse(
+                {"error": "You can upload up to 5 files per message."},
+                status=400,
+            )
+
+        processed_attachments = []
         try:
-            attachment = _process_uploaded_file(uploaded_file)
+            for f in uploaded_files:
+                processed_attachments.append(_process_uploaded_file(f))
         except ValueError as err:
             return JsonResponse({"error": str(err)}, status=400)
 
-        if not message and not attachment.attachment_type:
+        primary_attachment = processed_attachments[0] if processed_attachments else ProcessedAttachment()
+
+        if not message and not processed_attachments:
             return JsonResponse({"error": "Invalid message length."}, status=400)
         if len(message) > 8000:
             return JsonResponse({"error": "Invalid message length."}, status=400)
 
-        if attachment.attachment_type in {"pdf", "document"} and not attachment.text_content:
-            return JsonResponse(
-                {"error": "No readable text was found in this file. Try a text-based PDF or document."},
-                status=400,
-            )
+        for att in processed_attachments:
+            if att.attachment_type in {"pdf", "document"} and not att.text_content:
+                return JsonResponse(
+                    {"error": f"No readable text was found in {att.name}. Try a text-based PDF or document."},
+                    status=400,
+                )
 
         # Existing Conversation
         if conversation_id is not None:
@@ -644,7 +657,7 @@ def send_message(request):
 
             conversation = Conversation.objects.create(
                 user=request.user,
-                title=(message or attachment.name or "Attachment review")[:60]
+                title=(message or primary_attachment.name or "Attachment review")[:60]
             )
 
         # Get Previous Messages
@@ -661,37 +674,59 @@ def send_message(request):
                 history.append({"role": item.role, "content": content})
 
         # Save User Message
+        first_uploaded = uploaded_files[0] if uploaded_files else None
         user_message = Message.objects.create(
             conversation=conversation,
             role="user",
             content=message,
-            attachment_name=attachment.name,
-            attachment_type=attachment.attachment_type,
-            attachment=uploaded_file if attachment.attachment_type else None,
+            attachment_name=primary_attachment.name,
+            attachment_type=primary_attachment.attachment_type,
+            attachment=first_uploaded if primary_attachment.attachment_type else None,
             is_voice=is_voice,
         )
+
+        for idx, (f, att) in enumerate(zip(uploaded_files, processed_attachments)):
+            if att.attachment_type:
+                f.seek(0)
+                MessageAttachment.objects.create(
+                    message=user_message,
+                    attachment_name=att.name,
+                    attachment_type=att.attachment_type,
+                    attachment=f,
+                )
 
         conversation.save(
             update_fields=["updated_at"]
         )
 
         ai_prompt = message
-        if not ai_prompt and attachment.attachment_type == "image":
+        if not ai_prompt and primary_attachment.attachment_type == "image":
             ai_prompt = "Analyze this image and explain its content."
-        elif not ai_prompt and attachment.attachment_type == "audio":
+        elif not ai_prompt and primary_attachment.attachment_type == "audio":
             ai_prompt = "Analyze this audio and describe its content."
-        elif not ai_prompt and attachment.attachment_type == "pdf":
-            ai_prompt = "Analyze the attached PDF and explain its content."
-        elif not ai_prompt and attachment.attachment_type == "document":
-            ai_prompt = "Analyze the attached document and explain its content."
+        elif not ai_prompt and primary_attachment.attachment_type == "pdf":
+            ai_prompt = "Analyze the attached PDF(s) and explain their content."
+        elif not ai_prompt and primary_attachment.attachment_type == "document":
+            ai_prompt = "Analyze the attached document(s) and explain their content."
 
-        if attachment.text_content:
-            label = "PDF" if attachment.attachment_type == "pdf" else "document"
-            ai_prompt = (
-                f"{ai_prompt}\n\n"
-                f"--- Attached {label} ({attachment.name}) Content ---\n"
-                f"{attachment.text_content}"
-            )
+        text_sections = []
+        image_urls = []
+        audio_payload = None
+        audio_fmt = None
+        for att in processed_attachments:
+            if att.text_content:
+                label = "PDF" if att.attachment_type == "pdf" else "document"
+                text_sections.append(
+                    f"--- Attached {label} ({att.name}) Content ---\n{att.text_content}"
+                )
+            if att.image_data_url:
+                image_urls.append(att.image_data_url)
+            if att.audio_data and audio_payload is None:
+                audio_payload = att.audio_data
+                audio_fmt = att.audio_format
+
+        if text_sections:
+            ai_prompt = f"{ai_prompt}\n\n" + "\n\n".join(text_sections)
 
         # Stream AI Response
         def generate():
@@ -703,9 +738,10 @@ def send_message(request):
                 for chunk in get_ai_response(
                     ai_prompt,
                     history,
-                    image_data_url=attachment.image_data_url or None,
-                    audio_data=attachment.audio_data or None,
-                    audio_format=attachment.audio_format or None,
+                    image_data_url=image_urls[0] if image_urls else None,
+                    image_data_urls=image_urls or None,
+                    audio_data=audio_payload,
+                    audio_format=audio_fmt,
                 ):
 
                     full_response += chunk
@@ -791,13 +827,51 @@ def load_conversation(request, conversation_id):
         "created_at",
         "attachment",
     )
-    for message in conversation.messages.only(*message_fields):
+    for message in conversation.messages.prefetch_related("attachments").only(*message_fields):
         attachment_available, attachment_size = _attachment_details(message)
         attachment_url = (
             reverse("message_attachment", args=[message.id])
             if attachment_available
             else ""
         )
+        attachments_payload = []
+        extra_attachments = list(message.attachments.all())
+        if extra_attachments:
+            for item in extra_attachments:
+                item_avail, item_size = _attachment_details(item)
+                item_url = (
+                    reverse("message_attachment_item", args=[item.id])
+                    if item_avail
+                    else ""
+                )
+                attachments_payload.append({
+                    "id": item.id,
+                    "attachment_name": item.attachment_name,
+                    "attachment_type": item.attachment_type,
+                    "attachment_available": item_avail,
+                    "attachment_size": item_size,
+                    "attachment_url": item_url,
+                    "attachment_preview_url": (
+                        reverse("message_attachment_item_preview", args=[item.id])
+                        if item_avail and item.attachment_type == "document"
+                        else ""
+                    ),
+                })
+        elif message.attachment_type:
+            attachments_payload.append({
+                "id": message.id,
+                "attachment_name": message.attachment_name,
+                "attachment_type": message.attachment_type,
+                "attachment_available": attachment_available,
+                "attachment_size": attachment_size,
+                "attachment_url": attachment_url,
+                "attachment_preview_url": (
+                    reverse("message_attachment_preview", args=[message.id])
+                    if attachment_available and message.attachment_type == "document"
+                    else ""
+                ),
+            })
+
         chat_messages.append({
             "id": message.id,
             "role": message.role,
@@ -812,6 +886,7 @@ def load_conversation(request, conversation_id):
                 if attachment_available and message.attachment_type == "document"
                 else ""
             ),
+            "attachments": attachments_payload,
             "is_voice": message.is_voice,
             "created_at": message.created_at.isoformat(),
         })
@@ -851,28 +926,24 @@ def _attachment_details(message):
         return False, 0
 
 
-@never_cache
-@login_required(login_url="login")
-@require_GET
-def message_attachment(request, message_id):
-    message = _authorized_message(request, message_id)
-    attachment_available, _ = _attachment_details(message)
+def _serve_attachment_file(record):
+    attachment_available, _ = _attachment_details(record)
     if not attachment_available:
         return JsonResponse({"error": "Attachment not found."}, status=404)
 
-    content_type = mimetypes.guess_type(message.attachment.name)[0]
-    inline = message.attachment_type in {"image", "audio", "pdf", "document"}
+    content_type = mimetypes.guess_type(record.attachment.name)[0]
+    inline = record.attachment_type in {"image", "audio", "pdf", "document"}
     try:
         response = FileResponse(
-            message.attachment.open("rb"),
+            record.attachment.open("rb"),
             as_attachment=not inline,
-            filename=message.attachment_name or "attachment",
+            filename=record.attachment_name or "attachment",
             content_type=content_type or "application/octet-stream",
         )
     except OSError:
         logging.getLogger(__name__).warning(
             "Could not open stored chat attachment",
-            extra={"message_id": message.id},
+            extra={"record_id": record.id},
             exc_info=True,
         )
         return JsonResponse({"error": "Attachment not found."}, status=404)
@@ -885,15 +956,55 @@ def message_attachment(request, message_id):
 @never_cache
 @login_required(login_url="login")
 @require_GET
-def message_attachment_preview(request, message_id):
+def message_attachment(request, message_id):
     message = _authorized_message(request, message_id)
-    attachment_available, _ = _attachment_details(message)
+    return _serve_attachment_file(message)
+
+
+@never_cache
+@login_required(login_url="login")
+@require_GET
+def message_attachment_item(request, attachment_id):
+    item = get_object_or_404(
+        MessageAttachment.objects.select_related(
+            "message", "message__conversation", "message__conversation__user"
+        ),
+        id=attachment_id,
+    )
+    if not (
+        request.user.is_superuser
+        or item.message.conversation.user_id == request.user.id
+    ):
+        raise PermissionDenied
+    return _serve_attachment_file(item)
+
+
+@never_cache
+@login_required(login_url="login")
+@require_GET
+def message_attachment_item_preview(request, attachment_id):
+    item = get_object_or_404(
+        MessageAttachment.objects.select_related(
+            "message", "message__conversation", "message__conversation__user"
+        ),
+        id=attachment_id,
+    )
+    if not (
+        request.user.is_superuser
+        or item.message.conversation.user_id == request.user.id
+    ):
+        raise PermissionDenied
+    return _preview_attachment_record(item)
+
+
+def _preview_attachment_record(record):
+    attachment_available, _ = _attachment_details(record)
     if not attachment_available:
         return JsonResponse({"error": "Attachment not found."}, status=404)
 
-    extension = message.attachment_name.rsplit(".", 1)[-1].lower()
+    extension = record.attachment_name.rsplit(".", 1)[-1].lower()
     try:
-        with message.attachment.open("rb") as attachment:
+        with record.attachment.open("rb") as attachment:
             if extension in {"txt", "csv"}:
                 content = attachment.read(128 * 1024 + 1)
                 truncated = len(content) > 128 * 1024
@@ -923,7 +1034,7 @@ def message_attachment_preview(request, message_id):
     except (OSError, zipfile.BadZipFile, KeyError, ET.ParseError):
         logging.getLogger(__name__).warning(
             "Could not generate document preview",
-            extra={"message_id": message.id},
+            extra={"record_id": record.id},
             exc_info=True,
         )
         return JsonResponse({"error": "Document preview could not be generated."}, status=422)
@@ -932,6 +1043,14 @@ def message_attachment_preview(request, message_id):
     response["Cache-Control"] = "private, no-store"
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+@never_cache
+@login_required(login_url="login")
+@require_GET
+def message_attachment_preview(request, message_id):
+    message = _authorized_message(request, message_id)
+    return _preview_attachment_record(message)
 
 # Rename Conversation
 @never_cache
